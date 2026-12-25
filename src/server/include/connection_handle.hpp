@@ -1,11 +1,9 @@
 #pragma once
 
 #include "../../network/rpc.hpp"
-#include "../../network/socket_io.hpp"
+#include "../../network/socket.hpp"
 #include "../chunk_server/chunk_store.hpp"
 
 namespace dfg::server {
-
-void handle_client_connection(int client_fd, dfg::storage::ChunkStore& store);
-
+// Legacy placeholder superseded by dfg::cluster_server::ChunkServer.
 } // namespace dfg::server

@@ -1,4 +1,4 @@
-# Distributed File Storage — File Upload Architecture
+# Distributed File Storage - File Upload Architecture
 
 **Status:** Working design  
 **Scope:** Upload registration, manifest management, chunk transfer, integrity verification, metadata coordination, deduplication, upload completion, local chunk persistence, and upload-related cleanup.
@@ -224,9 +224,10 @@ OUTER RPC FRAME  (format to finalize)
 
 UPLOAD_CHUNK REQUEST BODY
   file_hash_sha512 : 64 raw bytes    # first field of the body
-  chunk_index     : integer
-  payload_length  : integer
-  payload         : raw chunk bytes
+  order_id         : uint64 BE       # zero-based chunk order index
+  file_size        : uint64 BE       # total logical file size in bytes
+  chunk_size       : uint64 BE       # raw byte length of this chunk
+  data             : raw chunk bytes
 ```
 
 The **512-bit complete-file SHA-512 appears at the beginning of each upload-chunk request body**, after any transport/RPC envelope required by the chosen framing. This hash prefix is **not part of the chunk payload** and is not included in SHA-256 verification.
@@ -237,11 +238,12 @@ Required logical downstream header:
 
 ```text
 CHUNK_REPLICATION
-  file_hash_sha512    : 64 bytes
-  chunk_index        : integer
-  expected_sha256    : 32 bytes (from immutable manifest)
-  payload_length     : integer
-  payload            : streamed bytes
+  file_hash_sha512 : 64 bytes
+  order_id         : uint64 BE
+  expected_sha256  : 32 bytes (from immutable manifest)
+  file_size        : uint64 BE
+  chunk_size       : uint64 BE
+  data             : streamed bytes
 ```
 
 ### 6.3 Head-server zero-copy forwarding
@@ -609,7 +611,7 @@ This is a **recommended test plan**, not a separate design decision.
 
 ## 16. Unresolved decisions and implementation details
 LLM question need to be answered by future me.Too tired to read any more.
-### Next architecture question — Question : physical chunk storage layout
+### Next architecture question - Question : physical chunk storage layout
 
 **Not yet decided.** Options discussed but **not selected**:
 
@@ -630,3 +632,103 @@ The previous recommendation was A for the initial version; **there has been no u
 - Disk/filesystem-specific durability procedures and benchmarks of the 16 MiB chunk pipeline.
 - Server-local temporary-file lifecycle and restart-time cleanup/reconciliation procedures.
 - Full server failure tolerance, replica placement, and cross-head upload takeover (intentionally deferred).
+
+## 17. Implemented Protocol, Plane Separation, and Redis Synchronization TODOs
+
+This section documents the concrete implementation in `src/`.
+
+### 17.1 Reusable library & two-plane architecture
+
+| CMake Target | Plane / Role | Primary Files | Responsibility |
+|---|---|---|---|
+| `dfg_crypto` | Shared lib | `src/utils/sha256.{hpp,cpp}` | RAII OpenSSL `IncrementalHasher`, SHA-256 (chunks) and SHA-512 (whole-file), hex codecs |
+| `dfg_net` | Shared lib | `src/network/socket.{hpp,cpp}`, `src/network/socket_io.{hpp,cpp}`, `src/network/rpc.{hpp,cpp}` | Move-only RAII `Socket`, `PipePair`, `TcpStream`, `TcpListener`, `TcpConnector`, zero-copy `splice_to_replicas()` (`pipe2`/`splice`/`tee`), `sendfile_all()`, big-endian framed RPC codec |
+| `dfg_storage` | Data plane lib | `src/server/chunk_server/chunk_store.{hpp,cpp}` | `IChunkStore` / `IChunkWriteSession` interfaces + `FileChunkStore` (Option A layout) |
+| `dfg_data_plane` | Data plane lib | `src/server/chunk_server/chunk_server.{hpp,cpp}` | `ChunkServer` bounded worker pool handling `CHUNK_REPLICATION`, `DOWNLOAD_CHUNK` (`sendfile`), `REPAIR_CHUNK`, `DELETE_CHUNK`, `PING` |
+| `dfg_metadata` | Control plane lib | `src/server/head_server/metadata_store.{hpp,cpp}` | `IMetadataStore`, `IMetadataSync`, `InMemoryMetadataStore` (atomic state transitions, dedup aliases, leases, pagination) |
+| `dfg_control_plane` | Control plane lib | `src/server/head_server/head_server.{hpp,cpp}` | `HeadServer` non-blocking `epoll` loop, bounded `splice()`/`tee()` forwarding pool, bounded async SHA-512 verification pool |
+| `dfg_client_lib` | Shared client lib | `src/client/connection.{hpp,cpp}` | `DfgClient` end-to-end upload pool, download verifier, listing, status, deletion |
+
+### 17.2 Binary RPC wire envelope (`src/network/rpc.hpp`)
+
+All multi-byte integers are encoded in **big-endian (network byte order)**.
+
+Fixed 16-byte frame header (`MessageHeader`):
+
+```text
+Offset  Size  Field
+0       4     magic       = 0xDF610026
+4       1     version     = 1
+5       1     msg_type    (MsgType enum)
+6       2     flags       = 0
+8       8     payload_len (bytes following this header)
+```
+
+Key opcode assignments:
+
+| Opcode | Name | Direction | Purpose |
+|---|---|---|---|
+| `0x00` / `0x01` | `PING` / `PONG` | Any | Liveness check |
+| `0x10` / `0x11` | `REGISTER_UPLOAD` / `REGISTER_UPLOAD_ACK` | Client ↔ Head | Reserve filename, elect single uploader per SHA-512, or attach dedup/waiting alias |
+| `0x12` / `0x13` | `GET_METADATA` / `METADATA_RESP` | Client ↔ Head | Lookup committed file chunks and replica endpoints |
+| `0x14` / `0x15` | `REGISTER_MANIFEST_PART` / `REGISTER_MANIFEST_PART_ACK` | Client ↔ Head | Out-of-order, idempotent SHA-256 manifest batches |
+| `0x16` / `0x17` | `FINALIZE_MANIFEST` / `FINALIZE_MANIFEST_ACK` | Client ↔ Head | Seal complete manifest immutable (`READY_FOR_UPLOAD`) |
+| `0x18` / `0x19` | `GET_UPLOAD_STATUS` / `UPLOAD_STATUS_RESP` | Client ↔ Head | Poll verification state, missing manifest/chunk ranges |
+| `0x1A` / `0x1B` | `COMPLETE_UPLOAD` / `COMPLETE_UPLOAD_ACK` | Client ↔ Head | Idempotently start async ordered SHA-512 verification |
+| `0x1C` / `0x1D` | `LIST_FILES` / `LIST_FILES_RESP` | Client ↔ Head | Cursor-paginated list of committed files |
+| `0x1E` / `0x1F` | `REGISTER_NODE` / `REGISTER_NODE_ACK` | Chunk ↔ Head | Register chunk-server endpoint under stable `node_id` |
+| `0x20` / `0x21` | `UPLOAD_CHUNK` / `UPLOAD_ACK` | Client ↔ Head | Stream chunk; ACK only after replica durability + metadata commit |
+| `0x22` / `0x23` / `0x26` | `CHUNK_REPLICATION` / `CHUNK_ACCEPTED` / `CHUNK_ALREADY_PRESENT` | Head ↔ Chunk | Zero-copy forwarded chunk replication + durable ACK |
+| `0x24` / `0x25` | `DOWNLOAD_CHUNK` / `DOWNLOAD_RESP` | Head or Client ↔ Chunk | Stream verified chunk via `sendfile()` |
+| `0x27` | `REPAIR_CHUNK` | Head → Chunk | Peer-to-peer repair from a verified replica |
+| `0x28` / `0x29` | `DELETE_CHUNK` / `DELETE_CHUNK_ACK` | Head → Chunk | Idempotent physical chunk deletion for GC |
+| `0x30` / `0x31` | `DELETE_FILE` / `DELETE_ACK` | Client ↔ Head | Remove filename alias; mark `GC_ELIGIBLE` when last reference drops |
+| `0xF0` / `0xF1` / `0xF2` / `0xFF` | `FILE_ALREADY_EXISTS` / `SERVER_BUSY` / `METADATA_UNAVAILABLE` / `ERROR_RESP` | Server → Client | Structured errors with `ErrorCode` + message |
+
+Streaming binary prefixes:
+
+```text
+UPLOAD_CHUNK body (88 + chunk_size bytes):
+  file_hash_sha512 : 64 bytes (first field of body)
+  order_id         : uint64 BE (zero-based chunk order index)
+  file_size        : uint64 BE (total logical file size in bytes)
+  chunk_size       : uint64 BE (raw data byte length of this chunk)
+  data             : chunk_size raw bytes (left in kernel buffer for splice()/tee())
+
+CHUNK_REPLICATION body (120 + chunk_size bytes):
+  file_hash_sha512 : 64 bytes
+  order_id         : uint64 BE
+  expected_sha256  : 32 bytes
+  file_size        : uint64 BE
+  chunk_size       : uint64 BE
+  data             : chunk_size raw bytes
+
+DOWNLOAD_RESP body (8 + chunk_len bytes):
+  chunk_len        : uint64 BE
+  payload          : chunk_len raw bytes (sent via sendfile())
+```
+
+### 17.3 Initial chunk storage layout (`FileChunkStore`)
+
+The initial implementation selects **Option A** behind the `IChunkStore` interface so future segment/hybrid backends can be plugged in without changing `ChunkServer`:
+
+```text
+<base_dir>/<sha512_hex[0..1]>/<sha512_hex>/<chunk_index>.chunk
+<base_dir>/.tmp/<pid>_<seq>.tmp
+```
+
+Every write streams incrementally into `.tmp/`, checks exact byte count and SHA-256, calls `fdatasync()`, publishes via `renameat2(..., RENAME_NOREPLACE)` (falling back to atomic `link()` + `unlink()` if unsupported), verifies existing SHA-256 on `EEXIST` (`CHUNK_ALREADY_PRESENT` vs conflict rejection), and calls `fsync()` on containing directories before returning `CHUNK_ACCEPTED`.
+
+### 17.4 TODO - Redis Metadata Store & Cross-Head Synchronization
+
+The control plane currently uses `InMemoryMetadataStore` + `NoopMetadataSync` injected via `IMetadataStore` and `IMetadataSync` interfaces (Dependency Inversion Principle).
+
+- **TODO(redis):** Implement `RedisMetadataStore : public dfg::metadata::IMetadataStore` using atomic Redis transactions / Lua scripts for:
+  - Global filename reservation uniqueness (`file_names`)
+  - Single active uploader election per `file_hash_sha512` (`file_content`)
+  - Immutable manifest sealing (`content_chunks`)
+  - Per-replica durable acceptance tracking (`chunk_replicas`) before client `UPLOAD_ACK`
+  - Verification lease ownership and atomic `VERIFYING -> COMMITTED` transitions
+  - GC-safe alias attachment and grace-period cleanup
+- **TODO(redis):** Implement `RedisClusterSync : public dfg::metadata::IMetadataSync` using Redis Pub/Sub or Redis Streams so all head servers in the cluster synchronize node membership, upload state changes, and chunk acceptances in real time.
+- **TODO(redis):** Implement a bounded in-memory metadata-outage backlog (metadata records only, never raw chunk bytes) that drains into Redis after connectivity recovers while withholding `UPLOAD_ACK` until durable Redis commit (Section 10).

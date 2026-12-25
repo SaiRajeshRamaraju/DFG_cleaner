@@ -1,51 +1,39 @@
 #include "socket_io.hpp"
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <format>
+
 #include <iostream>
-#include <sys/socket.h>
-#include <unistd.h>
-dfg::net::socket_io::socket_io(const std::string &ip, int port)
-    : fd(socket(AF_INET, SOCK_STREAM, 0)) {
-  if (fd < 0) {
-    throw std::runtime_error("Socket creation failed error.");
-  }
-  server_addr.sin_family = AF_INET;
-  server_addr.sin_port = htons(port);
+#include <stdexcept>
+#include <system_error>
 
-  if (inet_pton(AF_INET, ip.c_str(), &server_addr.sin_family) <= 0) {
-    close(fd);
-    throw std::runtime_error("Invalid Ip address");
-  }
+namespace dfg::net {
+
+socket_io::socket_io(const std::string& ip, int port)
+    : ip_(ip), port_(port) {
+    if (port < 0 || port > 65535) {
+        throw std::invalid_argument("Invalid TCP port");
+    }
 }
 
-dfg::net::socket_io::~socket_io() {
-  if (fd >= 0) {
-    close(fd);
-  }
+int socket_io::connect_to() {
+    try {
+        TcpStream stream = TcpConnector::connect(ip_, static_cast<uint16_t>(port_));
+        socket_ = stream.take_socket();
+        return socket_.fd();
+    } catch (const std::system_error& err) {
+        std::cerr << "Connection to server failed: " << err.what() << "\n";
+        return -1;
+    }
 }
 
-int dfg::net::socket_io::connect_to() {
-  if (connect(fd, reinterpret_cast<struct sockaddr *>(&server_addr),
-              sizeof(server_addr)) < 0) {
-    std::cerr << "Connection to server failed" << std::endl;
-    return -1;
-  }
-
-  return fd;
+int socket_io::server_listen() {
+    try {
+        TcpListener listener;
+        listener.bind_and_listen(ip_, static_cast<uint16_t>(port_));
+        socket_ = Socket(listener.socket().release());
+        return socket_.fd();
+    } catch (const std::system_error& err) {
+        std::cerr << "Socket bind/listen failed: " << err.what() << "\n";
+        return -1;
+    }
 }
 
-int dfg::net::socket_io::server_listen() {
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-  if (bind(fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
-    std::cerr << "Socket bind failed" << std::endl;
-    return -1;
-  }
-  if (listen(fd, SOMAXCONN) < 0) {
-    std::cerr << "Socket listen failed" << std::endl;
-    return -1;
-  }
-
-  return fd;
-}
+} // namespace dfg::net

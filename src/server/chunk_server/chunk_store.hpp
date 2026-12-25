@@ -1,26 +1,130 @@
 #pragma once
 
+#include "../../utils/sha256.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace dfg::storage {
 
-class ChunkStore {
-public:
-    explicit ChunkStore(std::filesystem::path base_dir);
+using dfg::crypto::Sha256Digest;
+using dfg::crypto::Sha512Digest;
 
-    std::string store(const std::vector<uint8_t>& data);
-    std::string store(const void* data, std::size_t len);
-    std::optional<std::vector<uint8_t>> load(const std::string& hex_hash) const;
-    bool exists(const std::string& hex_hash) const;
-    std::filesystem::path chunk_path(const std::string& hex_hash) const;
+enum class ChunkWriteStatus {
+    Accepted,
+    AlreadyPresent,
+    SizeMismatch,
+    ChecksumMismatch,
+    Conflict,
+    IoError
+};
+
+struct ChunkWriteOutcome {
+    ChunkWriteStatus status = ChunkWriteStatus::IoError;
+    Sha256Digest verified_sha256{};
+    std::string error_message;
+};
+
+/**
+ * RAII read handle exposing a regular file descriptor for zero-copy `sendfile()`.
+ */
+class ChunkReadHandle {
+public:
+    ChunkReadHandle() noexcept = default;
+    ChunkReadHandle(int fd, uint64_t size) noexcept : fd_(fd), size_(size) {}
+    ~ChunkReadHandle();
+
+    ChunkReadHandle(const ChunkReadHandle&) = delete;
+    ChunkReadHandle& operator=(const ChunkReadHandle&) = delete;
+    ChunkReadHandle(ChunkReadHandle&& other) noexcept;
+    ChunkReadHandle& operator=(ChunkReadHandle&& other) noexcept;
+
+    [[nodiscard]] int fd() const noexcept { return fd_; }
+    [[nodiscard]] uint64_t size() const noexcept { return size_; }
+    [[nodiscard]] bool is_valid() const noexcept { return fd_ >= 0; }
+
+    void close() noexcept;
+
+private:
+    int fd_ = -1;
+    uint64_t size_ = 0;
+};
+
+/**
+ * Streaming write session that writes to temporary storage, computes SHA-256
+ *        incrementally, syncs data, and atomically publishes without overwriting.
+ */
+class IChunkWriteSession {
+public:
+    virtual ~IChunkWriteSession() = default;
+    virtual bool append(const void* data, std::size_t len) = 0;
+    [[nodiscard]] virtual ChunkWriteOutcome commit() = 0;
+    virtual void abort() noexcept = 0;
+};
+
+/**
+ * Abstract chunk-storage interface keyed by `(file_hash_sha512, chunk_index)`.
+ */
+class IChunkStore {
+public:
+    virtual ~IChunkStore() = default;
+
+    [[nodiscard]] virtual std::unique_ptr<IChunkWriteSession> begin_write(
+        const Sha512Digest& file_hash,
+        uint64_t chunk_index,
+        const Sha256Digest& expected_sha256,
+        uint64_t expected_size) = 0;
+
+    [[nodiscard]] virtual std::optional<ChunkReadHandle> open_read(
+        const Sha512Digest& file_hash,
+        uint64_t chunk_index) const = 0;
+
+    [[nodiscard]] virtual bool exists(
+        const Sha512Digest& file_hash,
+        uint64_t chunk_index) const = 0;
+
+    virtual bool remove(const Sha512Digest& file_hash, uint64_t chunk_index) = 0;
+};
+
+/**
+ * Option-A physical layout: individual immutable files per chunk in a hash-sharded
+ *        directory tree: `<base_dir>/<sha512[0..1]>/<sha512>/<chunk_index>.chunk`.
+ *        Temp files live under `<base_dir>/.tmp/` on the same filesystem for atomic
+ *        no-replace publication (`renameat2(..., RENAME_NOREPLACE)` / `link()` fallback).
+ */
+class FileChunkStore final : public IChunkStore {
+public:
+    explicit FileChunkStore(std::filesystem::path base_dir);
+
+    [[nodiscard]] std::unique_ptr<IChunkWriteSession> begin_write(
+        const Sha512Digest& file_hash,
+        uint64_t chunk_index,
+        const Sha256Digest& expected_sha256,
+        uint64_t expected_size) override;
+
+    [[nodiscard]] std::optional<ChunkReadHandle> open_read(
+        const Sha512Digest& file_hash,
+        uint64_t chunk_index) const override;
+
+    [[nodiscard]] bool exists(
+        const Sha512Digest& file_hash,
+        uint64_t chunk_index) const override;
+
+    bool remove(const Sha512Digest& file_hash, uint64_t chunk_index) override;
+
+    [[nodiscard]] std::filesystem::path chunk_path(
+        const Sha512Digest& file_hash,
+        uint64_t chunk_index) const;
+
+    [[nodiscard]] const std::filesystem::path& base_dir() const noexcept { return base_dir_; }
 
 private:
     std::filesystem::path base_dir_;
+    std::filesystem::path tmp_dir_;
 };
 
 } // namespace dfg::storage
