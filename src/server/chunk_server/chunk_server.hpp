@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../network/rpc.hpp"
-#include "../../network/socket.hpp"
+#include "../../network/rpc_types.hpp"
+#include "../../network/tcp_transport.hpp"
 #include "chunk_store.hpp"
 
 #include <atomic>
@@ -21,17 +21,15 @@ struct ChunkServerConfig {
     uint16_t port = 0;
     std::string node_id;
     std::string advertise_host = "127.0.0.1";
-    std::string head_endpoint; // Optional host:port for startup REGISTER_NODE
+    std::string head_endpoint;
     std::size_t worker_threads = 8;
     std::size_t max_pending_connections = 128;
     uint64_t max_chunk_size = dfg::protocol::MAX_CHUNK_PAYLOAD_LEN;
     int io_timeout_ms = 30000;
 };
 
-/**
- * Data-plane chunk server handling CHUNK_REPLICATION, DOWNLOAD_CHUNK,
- *        REPAIR_CHUNK, DELETE_CHUNK, and PING over a bounded worker pool.
- */
+// Data-plane chunk server managing listener lifecycle and bounded worker pool.
+// RPC mechanics live in chunk_rpc_handlers.{hpp,cpp}.
 class ChunkServer {
 public:
     ChunkServer(ChunkServerConfig config, dfg::storage::IChunkStore& store);
@@ -51,15 +49,6 @@ private:
     void accept_loop();
     void worker_loop();
     void handle_connection(dfg::net::TcpStream stream);
-
-    bool handle_chunk_replication(dfg::net::TcpStream& stream,
-                                  const dfg::protocol::MessageHeader& hdr);
-    bool handle_download_chunk(dfg::net::TcpStream& stream,
-                               const std::vector<uint8_t>& payload);
-    bool handle_repair_chunk(dfg::net::TcpStream& stream,
-                             const std::vector<uint8_t>& payload);
-    bool handle_delete_chunk(dfg::net::TcpStream& stream,
-                             const std::vector<uint8_t>& payload);
     bool register_with_head();
 
     ChunkServerConfig config_;
@@ -76,7 +65,5 @@ private:
     std::condition_variable queue_cv_;
     std::deque<dfg::net::TcpStream> pending_queue_;
 };
-
-int run_chunk_server(uint16_t port, const std::string& storage_dir);
 
 } // namespace dfg::cluster_server

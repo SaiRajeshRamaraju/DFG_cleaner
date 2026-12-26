@@ -1,0 +1,25 @@
+{
+  "host": "0.0.0.0",
+  "port": 9000,
+  "node_id": "head-1",
+  "replication_factor": 1,
+  "chunk_size_override": 0,
+  "small_chunk_size": 16777216,
+  "large_chunk_size": 67108864,
+  "large_file_threshold": 1073741824,
+  "manifest_batch_size": 4096,
+  "max_parallel_connections": 4,
+  "max_chunk_size": 67108864,
+  "upload_workers": 4,
+  "verify_workers": 2,
+  "max_upload_queue": 64,
+  "max_verify_queue": 64,
+  "io_timeout_ms": 30000,
+  "verification_lease_sec": 300,
+  "chunk_servers": [],
+  "redis": {
+    "enabled": false,
+    "host": "127.0.0.1",
+    "port": 6379
+  }
+}

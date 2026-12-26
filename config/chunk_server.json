@@ -1,0 +1,12 @@
+{
+  "host": "0.0.0.0",
+  "port": 9101,
+  "node_id": "chunk-1",
+  "advertise_host": "127.0.0.1",
+  "storage_dir": "/var/dfg/chunks",
+  "head_endpoint": "127.0.0.1:9000",
+  "worker_threads": 8,
+  "max_pending_connections": 128,
+  "max_chunk_size": 67108864,
+  "io_timeout_ms": 30000
+}

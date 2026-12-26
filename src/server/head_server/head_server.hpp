@@ -1,8 +1,10 @@
 #pragma once
 
-#include "../../network/rpc.hpp"
-#include "../../network/socket.hpp"
-#include "metadata_store.hpp"
+#include "../../network/rpc_types.hpp"
+#include "../../network/tcp_transport.hpp"
+#include "control_rpc_handler.hpp"
+#include "metadata_types.hpp"
+#include "upload_forwarder.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -23,7 +25,14 @@ struct HeadServerConfig {
     uint16_t port = 0;
     std::string head_id = "head-1";
     std::size_t replication_factor = 1;
-    uint64_t chunk_size_bytes = dfg::protocol::DEFAULT_CHUNK_SIZE;
+    // 0 = server-owned tier policy (16 MiB for files <= 1 GiB, 64 MiB for files > 1 GiB).
+    // Non-zero overrides the tier policy with a fixed chunk size (useful for tests).
+    uint64_t chunk_size_bytes = 0;
+    uint64_t small_chunk_size = dfg::protocol::SMALL_CHUNK_SIZE;
+    uint64_t large_chunk_size = dfg::protocol::LARGE_CHUNK_SIZE;
+    uint64_t large_file_threshold = dfg::protocol::LARGE_FILE_THRESHOLD;
+    uint32_t manifest_batch_size = dfg::protocol::DEFAULT_MANIFEST_BATCH_SIZE;
+    uint32_t max_parallel_connections = 4;
     uint64_t max_chunk_size = dfg::protocol::MAX_CHUNK_PAYLOAD_LEN;
     std::size_t upload_workers = 4;
     std::size_t verify_workers = 2;
@@ -33,11 +42,8 @@ struct HeadServerConfig {
     std::chrono::seconds verification_lease{300};
 };
 
-/**
- * Control-plane head server using a non-blocking Linux `epoll` event loop
- *        for coordination RPCs, a bounded `splice()`/`tee()` worker pool for zero-copy
- *        chunk forwarding, and a bounded async worker pool for whole-file SHA-512 verification.
- */
+// Control-plane head server coordinating the epoll loop and bounded worker pools.
+// RPC dispatch, zero-copy forwarding, and SHA-512 verification live in dedicated modules.
 class HeadServer {
 public:
     HeadServer(HeadServerConfig config, dfg::metadata::IMetadataStore& metadata);
@@ -62,12 +68,6 @@ private:
         bool close_after_write = false;
     };
 
-    struct UploadTask {
-        dfg::net::TcpStream stream;
-        dfg::protocol::UploadChunkPrefix prefix{};
-        dfg::metadata::ChunkTransferPlan plan;
-    };
-
     void event_loop();
     void accept_clients();
     void handle_readable(int fd);
@@ -75,31 +75,20 @@ private:
     void drain_returned_streams();
     void close_session(int fd);
     void update_epoll_events(int fd, bool want_write);
-    void queue_response(ClientSession& session,
-                        dfg::protocol::MsgType type,
-                        const std::vector<uint8_t>& payload,
-                        bool close_after = false);
-    void queue_error(ClientSession& session,
-                     dfg::protocol::MsgType error_msg_type,
-                     dfg::protocol::ErrorCode code,
-                     const std::string& message,
-                     bool close_after = false);
-
-    // Returns true if session stays in epoll loop; false if transferred to worker or closed.
+    void queue_response(ClientSession& session, dfg::protocol::MsgType type,
+                        const std::vector<uint8_t>& payload, bool close_after = false);
+    void queue_error(ClientSession& session, dfg::protocol::MsgType error_msg_type,
+                     dfg::protocol::ErrorCode code, const std::string& message, bool close_after = false);
     bool process_session_buffer(int fd, ClientSession& session);
-    void dispatch_control_rpc(ClientSession& session,
-                              dfg::protocol::MsgType type,
-                              const std::vector<uint8_t>& payload);
+    bool enqueue_verification(const dfg::protocol::Sha512Digest& file_hash);
 
     void upload_worker_loop();
-    void process_upload_task(UploadTask task);
     void return_stream_to_epoll(dfg::net::TcpStream stream);
-
     void verify_worker_loop();
-    void process_verification(const dfg::protocol::Sha512Digest& file_hash);
 
     HeadServerConfig config_;
     dfg::metadata::IMetadataStore& metadata_;
+    ControlRpcHandler rpc_handler_;
     dfg::net::TcpListener listener_;
     int epoll_fd_ = -1;
     int wakeup_fd_ = -1;
@@ -123,7 +112,5 @@ private:
     std::condition_variable verify_cv_;
     std::deque<dfg::protocol::Sha512Digest> verify_queue_;
 };
-
-int run_head_server(int port);
 
 } // namespace dfg::head_server

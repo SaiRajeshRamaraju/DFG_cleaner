@@ -1,0 +1,13 @@
+{
+  "host": "127.0.0.1",
+  "port": 9000,
+  "action": "ping",
+  "file": "",
+  "name": "",
+  "out": "",
+  "pool_size": 0,
+  "limit": 40,
+  "cursor": "",
+  "io_timeout_ms": 30000,
+  "verify_timeout_ms": 60000
+}

@@ -6,10 +6,29 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Build-time plane selection.
+# Prefer separate executable targets gated by CMake options over runtime --type
+# switching or #ifdef branches in a single main.cpp:
+#   - Local dev builds everything by default (all ON).
+#   - Docker/CI can build a single plane, e.g.:
+#       cmake -S src -B build -DDFG_BUILD_HEAD_SERVER=ON -DDFG_BUILD_CHUNK_SERVER=OFF -DDFG_BUILD_CLIENT=OFF
+#   - Link-time isolation keeps future deps separated (Redis only in dfg_metadata /
+#     dfg-head-server; storage/compaction/io_uring only in dfg_storage / dfg-chunk-server).
+option(DFG_BUILD_HEAD_SERVER "Build the control-plane dfg-head-server executable" ON)
+option(DFG_BUILD_CHUNK_SERVER "Build the data-plane dfg-chunk-server executable" ON)
+option(DFG_BUILD_CLIENT "Build the dfg-client executable" ON)
+
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 
-# Reusable crypto/hashing library (SHA-256 & SHA-512)
+# Shared libraries (compiled once and reused by every plane and client).
+add_library(dfg_config STATIC
+    utils/json.cpp
+    utils/config.cpp
+)
+target_include_directories(dfg_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(dfg_config PRIVATE -Wall -Wextra)
+
 add_library(dfg_crypto STATIC
     utils/sha256.cpp
 )
@@ -17,72 +36,86 @@ target_include_directories(dfg_crypto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dfg_crypto PUBLIC OpenSSL::Crypto)
 target_compile_options(dfg_crypto PRIVATE -Wall -Wextra)
 
-# Reusable networking, zero-copy pipe/splice/tee, and RPC framing/codec library
 add_library(dfg_net STATIC
     network/socket.cpp
+    network/tcp_transport.cpp
+    network/tcp_endpoints.cpp
+    network/zero_copy.cpp
     network/socket_io.cpp
-    network/rpc.cpp
+    network/rpc_codec.cpp
+    network/rpc_codec_data.cpp
+    network/rpc_frame.cpp
 )
 target_include_directories(dfg_net PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dfg_net PUBLIC dfg_crypto)
 target_compile_options(dfg_net PRIVATE -Wall -Wextra)
 
-# Data-plane chunk storage library
-add_library(dfg_storage STATIC
-    server/chunk_server/chunk_store.cpp
-)
-target_include_directories(dfg_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(dfg_storage PUBLIC dfg_crypto)
-target_compile_options(dfg_storage PRIVATE -Wall -Wextra)
+# Control plane: head server (does NOT link dfg_storage or dfg_data_plane).
+if(DFG_BUILD_HEAD_SERVER)
+    # TODO(redis): Add Redis client dependency only to dfg_metadata once implemented.
+    add_library(dfg_metadata STATIC
+        server/head_server/in_memory_metadata_store.cpp
+        server/head_server/in_memory_metadata_queries.cpp
+    )
+    target_include_directories(dfg_metadata PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(dfg_metadata PUBLIC dfg_net dfg_crypto)
+    target_compile_options(dfg_metadata PRIVATE -Wall -Wextra)
 
-# Control-plane metadata store library (TODO: RedisMetadataStore + RedisClusterSync)
-add_library(dfg_metadata STATIC
-    server/head_server/metadata_store.cpp
-)
-target_include_directories(dfg_metadata PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(dfg_metadata PUBLIC dfg_net dfg_crypto)
-target_compile_options(dfg_metadata PRIVATE -Wall -Wextra)
+    add_library(dfg_control_plane STATIC
+        server/head_server/control_rpc_handler.cpp
+        server/head_server/upload_forwarder.cpp
+        server/head_server/file_verifier.cpp
+        server/head_server/head_server.cpp
+    )
+    target_include_directories(dfg_control_plane PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(dfg_control_plane PUBLIC dfg_metadata dfg_net Threads::Threads)
+    target_compile_options(dfg_control_plane PRIVATE -Wall -Wextra)
 
-# Data-plane chunk server library
-add_library(dfg_data_plane STATIC
-    server/chunk_server/chunk_server.cpp
-)
-target_include_directories(dfg_data_plane PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(dfg_data_plane PUBLIC dfg_storage dfg_net Threads::Threads)
-target_compile_options(dfg_data_plane PRIVATE -Wall -Wextra)
+    add_executable(dfg-head-server
+        server/head_server/main.cpp
+    )
+    target_link_libraries(dfg-head-server PRIVATE dfg_control_plane dfg_config Threads::Threads)
+    target_compile_options(dfg-head-server PRIVATE -Wall -Wextra)
+endif()
 
-# Control-plane head server library
-add_library(dfg_control_plane STATIC
-    server/head_server/head_server.cpp
-)
-target_include_directories(dfg_control_plane PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(dfg_control_plane PUBLIC dfg_metadata dfg_net Threads::Threads)
-target_compile_options(dfg_control_plane PRIVATE -Wall -Wextra)
+# Data plane: chunk server (does NOT link dfg_metadata or dfg_control_plane).
+if(DFG_BUILD_CHUNK_SERVER)
+    add_library(dfg_storage STATIC
+        server/chunk_server/chunk_store.cpp
+    )
+    target_include_directories(dfg_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(dfg_storage PUBLIC dfg_crypto)
+    target_compile_options(dfg_storage PRIVATE -Wall -Wextra)
 
-# Reusable client library
-add_library(dfg_client_lib STATIC
-    client/connection.cpp
-)
-target_include_directories(dfg_client_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(dfg_client_lib PUBLIC dfg_net dfg_crypto Threads::Threads)
-target_compile_options(dfg_client_lib PRIVATE -Wall -Wextra)
+    add_library(dfg_data_plane STATIC
+        server/chunk_server/chunk_rpc_handlers.cpp
+        server/chunk_server/chunk_server.cpp
+    )
+    target_include_directories(dfg_data_plane PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(dfg_data_plane PUBLIC dfg_storage dfg_net Threads::Threads)
+    target_compile_options(dfg_data_plane PRIVATE -Wall -Wextra)
 
-# Executables
-add_executable(dfg-server
-    server/main.cpp
-)
-target_link_libraries(dfg-server PRIVATE
-    dfg_control_plane
-    dfg_data_plane
-    dfg_metadata
-    dfg_storage
-    dfg_net
-    Threads::Threads
-)
-target_compile_options(dfg-server PRIVATE -Wall -Wextra)
+    add_executable(dfg-chunk-server
+        server/chunk_server/main.cpp
+    )
+    target_link_libraries(dfg-chunk-server PRIVATE dfg_data_plane dfg_config Threads::Threads)
+    target_compile_options(dfg-chunk-server PRIVATE -Wall -Wextra)
+endif()
 
-add_executable(dfg-client
-    client/main.cpp
-)
-target_link_libraries(dfg-client PRIVATE dfg_client_lib)
-target_compile_options(dfg-client PRIVATE -Wall -Wextra)
+# Client library and CLI.
+if(DFG_BUILD_CLIENT)
+    add_library(dfg_client_lib STATIC
+        client/file_hasher.cpp
+        client/chunk_transfer.cpp
+        client/connection.cpp
+    )
+    target_include_directories(dfg_client_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(dfg_client_lib PUBLIC dfg_net dfg_crypto Threads::Threads)
+    target_compile_options(dfg_client_lib PRIVATE -Wall -Wextra)
+
+    add_executable(dfg-client
+        client/main.cpp
+    )
+    target_link_libraries(dfg-client PRIVATE dfg_client_lib dfg_config)
+    target_compile_options(dfg-client PRIVATE -Wall -Wextra)
+endif()

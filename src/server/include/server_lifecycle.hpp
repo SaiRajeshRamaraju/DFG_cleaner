@@ -1,0 +1,63 @@
+#pragma once
+
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+
+namespace dfg::server_common {
+
+// Shared startup, signal-handling, logging, and port-validation helpers used by every
+// server executable (dfg-head-server, dfg-chunk-server, and future roles like a load
+// balancer or GC worker).
+//
+// Why this header exists:
+//   Each plane has its own executable target and small main.cpp (~50-80 lines) rather
+//   than one binary switching on a runtime --type flag or #ifdef branches. That keeps
+//   plane dependencies isolated at link time (e.g. Redis stays in the control plane,
+//   disk storage deps stay in the data plane) while avoiding duplicated boilerplate.
+//
+// Rule: DO NOT include plane-specific headers (metadata_store.hpp, chunk_store.hpp,
+// head_server.hpp, chunk_server.hpp) here, or both planes will lose link isolation.
+
+inline volatile std::sig_atomic_t g_stop_requested = 0;
+
+inline void handle_termination_signal(int) noexcept {
+    g_stop_requested = 1;
+}
+
+inline void install_signal_handlers() noexcept {
+    g_stop_requested = 0;
+    std::signal(SIGINT, handle_termination_signal);
+    std::signal(SIGTERM, handle_termination_signal);
+}
+
+inline void log_info(std::string_view component, std::string_view message) {
+    std::cerr << "[" << component << "] " << message << "\n";
+}
+
+inline void log_error(std::string_view component, std::string_view message) {
+    std::cerr << "[" << component << "] error: " << message << "\n";
+}
+
+inline uint16_t validate_port(int port_int) {
+    if (port_int < 0 || port_int > 65535) {
+        throw std::invalid_argument("invalid port: " + std::to_string(port_int));
+    }
+    return static_cast<uint16_t>(port_int);
+}
+
+template <typename ServerT>
+void wait_until_signal(ServerT& server) {
+    while (!g_stop_requested && server.is_running()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    server.stop();
+    server.wait();
+}
+
+} // namespace dfg::server_common

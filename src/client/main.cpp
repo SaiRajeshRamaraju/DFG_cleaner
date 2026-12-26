@@ -1,73 +1,28 @@
-#include "../utils/arg_parser.hpp"
+#include "../utils/config.hpp"
 #include "connection.hpp"
 
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
+#include <string>
 
-int main(int argc, char** argv) {
-    argparse::ArgumentParser program("dfg-client");
+// Client entrypoint (dfg-client).
+// Reads settings from argv[1] or config/client.json.
 
-    program.add_argument("--action", "-a")
-        .help("Action to perform: upload, download, ping, list, status, delete")
-        .required()
-        .choices("upload", "download", "ping", "list", "status", "delete");
+namespace {
 
-    program.add_argument("--file", "-f")
-        .help("Local file path (upload), remote filename (download/delete), or SHA-512 hex (status)");
-
-    program.add_argument("--name", "-n")
-        .help("Remote filename for upload (defaults to basename of --file)")
-        .default_value(std::string(""));
-
-    program.add_argument("--out", "-o")
-        .help("Local output path for download (defaults to --file)")
-        .default_value(std::string(""));
-
-    program.add_argument("--host")
-        .help("Head server host address")
-        .required();
-
-    program.add_argument("--port", "-p")
-        .help("Head server port number")
-        .required()
-        .scan<'i', int>();
-
-    program.add_argument("--chunk-size")
-        .help("Fixed chunk size in bytes")
-        .default_value(static_cast<uint64_t>(dfg::protocol::DEFAULT_CHUNK_SIZE))
-        .scan<'u', uint64_t>();
-
-    program.add_argument("--pool-size")
-        .help("Parallel persistent TCP connections for chunk upload")
-        .default_value(4)
-        .scan<'i', int>();
-
-    program.add_argument("--limit")
-        .help("Page size for list action")
-        .default_value(40)
-        .scan<'i', int>();
-
-    program.add_argument("--cursor")
-        .help("Pagination cursor for list action")
-        .default_value(std::string(""));
-
-    try {
-        program.parse_args(argc, argv);
-    } catch (const std::exception& err) {
-        std::cerr << err.what() << "\n" << program;
-        return EXIT_FAILURE;
-    }
-
-    const auto action = program.get<std::string>("--action");
-    const auto host = program.get<std::string>("--host");
-    const int port_int = program.get<int>("--port");
+int run_action(const dfg::config::JsonValue& root) {
+    const std::string host = dfg::config::cfg_required_string(root, "host");
+    const int port_int = dfg::config::cfg_required_int(root, "port");
     if (port_int <= 0 || port_int > 65535) {
-        std::cerr << "Error: invalid port " << port_int << "\n";
-        return EXIT_FAILURE;
+        throw std::invalid_argument("invalid port: " + std::to_string(port_int));
     }
+    const std::string action = dfg::config::cfg_required_string(root, "action");
+    const int io_timeout_ms = dfg::config::cfg_int(root, "io_timeout_ms", 30000);
+    const int verify_timeout_ms = dfg::config::cfg_int(root, "verify_timeout_ms", 60000);
 
-    dfg::client::DfgClient cli(host, static_cast<uint16_t>(port_int));
+    dfg::client::DfgClient cli(host, static_cast<uint16_t>(port_int), io_timeout_ms);
 
     if (action == "ping") {
         if (cli.ping()) {
@@ -79,8 +34,9 @@ int main(int argc, char** argv) {
     }
 
     if (action == "list") {
-        const auto res = cli.list_files(static_cast<uint32_t>(program.get<int>("--limit")),
-                                        program.get<std::string>("--cursor"));
+        const auto limit = dfg::config::cfg_u32(root, "limit", 40);
+        const auto cursor = dfg::config::cfg_string(root, "cursor", "");
+        const auto res = cli.list_files(limit, cursor);
         if (!res.has_value()) {
             std::cerr << "LIST_FILES failed\n";
             return EXIT_FAILURE;
@@ -95,21 +51,17 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
 
-    if (!program.present("--file")) {
-        std::cerr << "Error: --file is required for action '" << action << "'\n";
-        return EXIT_FAILURE;
-    }
-    const auto file = program.get<std::string>("--file");
+    const std::string file = dfg::config::cfg_required_string(root, "file");
 
     if (action == "upload") {
-        auto remote = program.get<std::string>("--name");
-        if (remote.empty()) {
-            remote = std::filesystem::path(file).filename().string();
-        }
+        std::string remote = dfg::config::cfg_string(root, "name", "");
+        if (remote.empty()) remote = std::filesystem::path(file).filename().string();
+
         dfg::client::UploadOptions opts;
-        opts.chunk_size_bytes = program.get<uint64_t>("--chunk-size");
-        const int pool = program.get<int>("--pool-size");
-        opts.pool_size = static_cast<std::size_t>(pool > 0 ? pool : 1);
+        const int pool = dfg::config::cfg_int(root, "pool_size", 0);
+        opts.pool_size = static_cast<std::size_t>(pool > 0 ? pool : 0);
+        opts.io_timeout_ms = io_timeout_ms;
+        opts.verify_timeout_ms = verify_timeout_ms;
 
         const auto res = cli.upload_file(file, remote, opts);
         if (!res.ok) {
@@ -119,15 +71,15 @@ int main(int argc, char** argv) {
         std::cout << "Upload OK name=" << remote
                   << " state=" << dfg::protocol::content_state_str(res.final_state)
                   << " size=" << res.file_size_bytes
+                  << " chunk_size=" << res.chunk_size_bytes
                   << " sha512=" << dfg::crypto::digest_to_hex(res.file_hash) << "\n";
         return EXIT_SUCCESS;
     }
 
     if (action == "download") {
-        auto out_path = program.get<std::string>("--out");
-        if (out_path.empty()) {
-            out_path = file;
-        }
+        std::string out_path = dfg::config::cfg_string(root, "out", "");
+        if (out_path.empty()) out_path = file;
+
         const auto res = cli.download_file(file, out_path);
         if (!res.ok) {
             std::cerr << "Download failed: " << res.error_message << "\n";
@@ -142,8 +94,7 @@ int main(int argc, char** argv) {
     if (action == "status") {
         const auto hash = dfg::crypto::hex_to_sha512(file);
         if (!hash.has_value()) {
-            std::cerr << "Error: --file must be a valid 128-char hex SHA-512 digest for status\n";
-            return EXIT_FAILURE;
+            throw std::invalid_argument("'file' must be a valid 128-char hex SHA-512 digest for status");
         }
         const auto st = cli.get_upload_status(*hash);
         if (!st.has_value()) {
@@ -166,5 +117,19 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
 
-    return EXIT_FAILURE;
+    throw std::invalid_argument("unknown action: " + action +
+                                " (expected ping, upload, download, list, status, delete)");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        const std::string cfg_path = dfg::config::resolve_config_path(argc, argv, "config/client.json");
+        const auto root = dfg::config::load_json_config(cfg_path);
+        return run_action(root);
+    } catch (const std::exception& e) {
+        std::cerr << "[Client] error: " << e.what() << "\n";
+        return EXIT_FAILURE;
+    }
 }

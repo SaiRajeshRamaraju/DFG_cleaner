@@ -10,9 +10,10 @@
 namespace dfg::client {
 
 struct UploadOptions {
-    uint64_t chunk_size_bytes = dfg::protocol::DEFAULT_CHUNK_SIZE;
-    std::size_t pool_size = 4;
-    uint32_t manifest_batch_size = dfg::protocol::DEFAULT_MANIFEST_BATCH_SIZE;
+    // 0 = fetch server-owned parameters via GET_SERVER_CONFIG before hashing.
+    uint64_t chunk_size_bytes = 0;
+    std::size_t pool_size = 0;
+    uint32_t manifest_batch_size = 0;
     int io_timeout_ms = 30000;
     int verify_timeout_ms = 60000;
 };
@@ -23,6 +24,7 @@ struct UploadSummary {
     dfg::protocol::ContentState final_state = dfg::protocol::ContentState::RegisteringManifest;
     dfg::protocol::Sha512Digest file_hash{};
     uint64_t file_size_bytes = 0;
+    uint64_t chunk_size_bytes = 0;
     uint64_t chunk_count = 0;
     std::string error_message;
 };
@@ -39,6 +41,9 @@ public:
     DfgClient(std::string head_host, uint16_t head_port, int io_timeout_ms = 30000);
 
     bool ping() const;
+
+    std::optional<dfg::protocol::ServerConfigResponse> get_server_config(
+        uint64_t file_size_bytes = 0) const;
 
     UploadSummary upload_file(const std::string& local_path,
                               const std::string& remote_name,
