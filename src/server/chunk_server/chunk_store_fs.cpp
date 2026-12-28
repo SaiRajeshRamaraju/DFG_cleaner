@@ -34,7 +34,8 @@ bool write_all_fd(int fd, const void* data, std::size_t len) noexcept {
 }
 
 bool fsync_directory(const std::filesystem::path& dir_path) noexcept {
-    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int dir_fd =
+        ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir_fd < 0) {
         return false;
     }
@@ -53,7 +54,8 @@ bool compute_file_sha256(const std::filesystem::path& path,
     }
 
     try {
-        dfg::crypto::IncrementalHasher hasher(dfg::crypto::HashAlgorithm::Sha256);
+        dfg::crypto::IncrementalHasher hasher(
+            dfg::crypto::HashAlgorithm::Sha256);
         uint8_t buf[65536];
         while (true) {
             const ssize_t n = ::read(fd, buf, sizeof(buf));
@@ -87,11 +89,11 @@ bool compute_file_sha256(const std::filesystem::path& path,
 
 bool publish_no_replace(const std::filesystem::path& tmp_path,
                         const std::filesystem::path& dst_path,
-                        bool& already_exists_out,
-                        int& errno_out) noexcept {
+                        bool& already_exists_out, int& errno_out) noexcept {
     already_exists_out = false;
     errno_out = 0;
-    if (::renameat2(AT_FDCWD, tmp_path.c_str(), AT_FDCWD, dst_path.c_str(), RENAME_NOREPLACE) == 0) {
+    if (::renameat2(AT_FDCWD, tmp_path.c_str(), AT_FDCWD, dst_path.c_str(),
+                    RENAME_NOREPLACE) == 0) {
         return true;
     }
     errno_out = errno;
@@ -119,8 +121,7 @@ bool quarantine_chunk_file(const std::filesystem::path& src_path,
                            const std::string& file_hash_hex,
                            uint64_t chunk_index,
                            std::filesystem::path& quarantined_path_out,
-                           bool& existed_out,
-                           std::string& error_out) noexcept {
+                           bool& existed_out, std::string& error_out) noexcept {
     existed_out = false;
     quarantined_path_out.clear();
     error_out.clear();
@@ -133,20 +134,25 @@ bool quarantine_chunk_file(const std::filesystem::path& src_path,
             return false;
         }
 
-        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
-        const uint64_t seq = g_quarantine_seq.fetch_add(1, std::memory_order_relaxed);
+        const auto now_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch())
+                .count();
+        const uint64_t seq =
+            g_quarantine_seq.fetch_add(1, std::memory_order_relaxed);
         const std::filesystem::path dst_path =
-            quarantine_dir / (file_hash_hex + "_" + std::to_string(chunk_index) + "_" +
-                              std::to_string(::getpid()) + "_" + std::to_string(now_ms) + "_" +
-                              std::to_string(seq) + ".corrupt");
+            quarantine_dir /
+            (file_hash_hex + "_" + std::to_string(chunk_index) + "_" +
+             std::to_string(::getpid()) + "_" + std::to_string(now_ms) + "_" +
+             std::to_string(seq) + ".corrupt");
 
         if (::rename(src_path.c_str(), dst_path.c_str()) != 0) {
             const int err = errno;
             if (err == ENOENT) {
                 return true;
             }
-            error_out = "rename to quarantine failed: " + std::string(std::strerror(err));
+            error_out = "rename to quarantine failed: " +
+                        std::string(std::strerror(err));
             return false;
         }
 
@@ -154,7 +160,8 @@ bool quarantine_chunk_file(const std::filesystem::path& src_path,
         quarantined_path_out = dst_path;
 
         if (!fsync_directory(quarantine_dir)) {
-            error_out = "fsync on quarantine dir failed: " + std::string(std::strerror(errno));
+            error_out = "fsync on quarantine dir failed: " +
+                        std::string(std::strerror(errno));
             return false;
         }
         return true;

@@ -39,7 +39,9 @@ public:
     std::vector<uint8_t> finalize();
     void reset();
 
-    [[nodiscard]] HashAlgorithm algorithm() const noexcept { return algorithm_; }
+    [[nodiscard]] HashAlgorithm algorithm() const noexcept {
+        return algorithm_;
+    }
 
 private:
     struct Impl;

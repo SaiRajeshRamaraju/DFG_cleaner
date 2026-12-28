@@ -20,8 +20,10 @@ struct UploadOptions {
 
 struct UploadSummary {
     bool ok = false;
-    dfg::protocol::RegisterOutcome outcome = dfg::protocol::RegisterOutcome::Created;
-    dfg::protocol::ContentState final_state = dfg::protocol::ContentState::RegisteringManifest;
+    dfg::protocol::RegisterOutcome outcome =
+        dfg::protocol::RegisterOutcome::Created;
+    dfg::protocol::ContentState final_state =
+        dfg::protocol::ContentState::RegisteringManifest;
     dfg::protocol::Sha512Digest file_hash{};
     uint64_t file_size_bytes = 0;
     uint64_t chunk_size_bytes = 0;
@@ -38,12 +40,13 @@ struct DownloadSummary {
 
 class DfgClient {
 public:
-    DfgClient(std::string head_host, uint16_t head_port, int io_timeout_ms = 30000);
+    DfgClient(std::string head_host, uint16_t head_port,
+              int io_timeout_ms = 30000);
 
     bool ping() const;
 
-    std::optional<dfg::protocol::ServerConfigResponse> get_server_config(
-        uint64_t file_size_bytes = 0) const;
+    std::optional<dfg::protocol::ServerConfigResponse>
+    get_server_config(uint64_t file_size_bytes = 0) const;
 
     UploadSummary upload_file(const std::string& local_path,
                               const std::string& remote_name,
@@ -52,18 +55,17 @@ public:
     DownloadSummary download_file(const std::string& remote_name,
                                   const std::string& local_out_path) const;
 
-    std::optional<dfg::protocol::MetadataResponse> get_metadata(
-        const std::string& remote_name) const;
+    std::optional<dfg::protocol::MetadataResponse>
+    get_metadata(const std::string& remote_name) const;
 
-    std::optional<dfg::protocol::UploadStatusResponse> get_upload_status(
-        const dfg::protocol::Sha512Digest& file_hash) const;
+    std::optional<dfg::protocol::UploadStatusResponse>
+    get_upload_status(const dfg::protocol::Sha512Digest& file_hash) const;
 
-    std::optional<dfg::protocol::ListFilesResponse> list_files(
-        uint32_t limit = 40,
-        const std::string& cursor = {}) const;
+    std::optional<dfg::protocol::ListFilesResponse>
+    list_files(uint32_t limit = 40, const std::string& cursor = {}) const;
 
-    std::optional<dfg::protocol::DeleteFileResponse> delete_file(
-        const std::string& remote_name) const;
+    std::optional<dfg::protocol::DeleteFileResponse>
+    delete_file(const std::string& remote_name) const;
 
 private:
     std::string head_host_;
@@ -76,8 +78,10 @@ private:
 namespace client {
 
 int connect_to(const std::string& host, int port);
-int file_upload(const std::string& file, const std::string& server_ip, int port);
-int file_download(const std::string& remote_name, const std::string& server_ip, int port);
+int file_upload(const std::string& file, const std::string& server_ip,
+                int port);
+int file_download(const std::string& remote_name, const std::string& server_ip,
+                  int port);
 void ping(const std::string& host, int port);
 
 } // namespace client

@@ -20,17 +20,16 @@ constexpr std::size_t kIoBufSize = 65536;
 
 std::string format_error_payload(const std::vector<uint8_t>& payload) {
     ErrorPayload err;
-    return decode(payload.data(), payload.size(), err) ? err.message : "unparseable error response";
+    return decode(payload.data(), payload.size(), err)
+               ? err.message
+               : "unparseable error response";
 }
 
 bool upload_single_chunk(dfg::net::TcpStream& stream,
                          const std::string& local_path,
-                         const Sha512Digest& file_hash,
-                         uint64_t order_id,
-                         uint64_t file_size,
-                         uint64_t offset,
-                         uint64_t chunk_size,
-                         int timeout_ms,
+                         const Sha512Digest& file_hash, uint64_t order_id,
+                         uint64_t file_size, uint64_t offset,
+                         uint64_t chunk_size, int timeout_ms,
                          std::string& error_out) {
     const int fd = ::open(local_path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
@@ -43,10 +42,13 @@ bool upload_single_chunk(dfg::net::TcpStream& stream,
         return false;
     }
 
-    const auto prefix_bytes = encode_prefix(UploadChunkPrefix{file_hash, order_id, file_size, chunk_size});
-    const auto hdr_bytes = encode_header(make_header(MsgType::UPLOAD_CHUNK, UPLOAD_CHUNK_PREFIX_SIZE + chunk_size));
+    const auto prefix_bytes = encode_prefix(
+        UploadChunkPrefix{file_hash, order_id, file_size, chunk_size});
+    const auto hdr_bytes = encode_header(make_header(
+        MsgType::UPLOAD_CHUNK, UPLOAD_CHUNK_PREFIX_SIZE + chunk_size));
     if (!stream.send_all(hdr_bytes.data(), hdr_bytes.size(), timeout_ms) ||
-        !stream.send_all(prefix_bytes.data(), prefix_bytes.size(), timeout_ms)) {
+        !stream.send_all(prefix_bytes.data(), prefix_bytes.size(),
+                         timeout_ms)) {
         ::close(fd);
         error_out = "failed sending UPLOAD_CHUNK header";
         return false;
@@ -55,10 +57,12 @@ bool upload_single_chunk(dfg::net::TcpStream& stream,
     uint8_t buf[kIoBufSize];
     uint64_t remaining = chunk_size;
     while (remaining > 0) {
-        const std::size_t want = static_cast<std::size_t>(std::min<uint64_t>(remaining, sizeof(buf)));
+        const std::size_t want = static_cast<std::size_t>(
+            std::min<uint64_t>(remaining, sizeof(buf)));
         const ssize_t n = ::read(fd, buf, want);
         if (n > 0) {
-            if (!stream.send_all(buf, static_cast<std::size_t>(n), timeout_ms)) {
+            if (!stream.send_all(buf, static_cast<std::size_t>(n),
+                                 timeout_ms)) {
                 ::close(fd);
                 error_out = "failed streaming chunk bytes to head server";
                 return false;
@@ -66,7 +70,8 @@ bool upload_single_chunk(dfg::net::TcpStream& stream,
             remaining -= static_cast<uint64_t>(n);
             continue;
         }
-        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EINTR)
+            continue;
         ::close(fd);
         error_out = "unexpected EOF reading local file chunk";
         return false;
@@ -75,7 +80,8 @@ bool upload_single_chunk(dfg::net::TcpStream& stream,
 
     MessageHeader resp_hdr{};
     std::vector<uint8_t> resp_payload;
-    if (!recv_frame(stream, resp_hdr, resp_payload, MAX_CONTROL_PAYLOAD_LEN, timeout_ms)) {
+    if (!recv_frame(stream, resp_hdr, resp_payload, MAX_CONTROL_PAYLOAD_LEN,
+                    timeout_ms)) {
         error_out = "failed reading UPLOAD_ACK response";
         return false;
     }
@@ -86,8 +92,7 @@ bool upload_single_chunk(dfg::net::TcpStream& stream,
 
     UploadAckResponse ack;
     if (!decode(resp_payload.data(), resp_payload.size(), ack) ||
-        ack.file_hash != file_hash ||
-        ack.chunk_index != order_id) {
+        ack.file_hash != file_hash || ack.chunk_index != order_id) {
         error_out = "mismatched UPLOAD_ACK metadata";
         return false;
     }
@@ -96,15 +101,16 @@ bool upload_single_chunk(dfg::net::TcpStream& stream,
 
 bool download_chunk_from_replica(const NodeEndpoint& replica,
                                  const Sha512Digest& file_hash,
-                                 const ChunkLocationInfo& chunk,
-                                 int out_fd,
+                                 const ChunkLocationInfo& chunk, int out_fd,
                                  dfg::crypto::IncrementalHasher& file_sha512,
-                                 int timeout_ms,
-                                 std::string& error_out) {
+                                 int timeout_ms, std::string& error_out) {
     try {
-        dfg::net::TcpStream conn = dfg::net::TcpConnector::connect(replica.host, replica.port, 5000);
-        if (!send_frame(conn, MsgType::DOWNLOAD_CHUNK,
-                        encode(DownloadChunkRequest{file_hash, chunk.chunk_index}), timeout_ms)) {
+        dfg::net::TcpStream conn =
+            dfg::net::TcpConnector::connect(replica.host, replica.port, 5000);
+        if (!send_frame(
+                conn, MsgType::DOWNLOAD_CHUNK,
+                encode(DownloadChunkRequest{file_hash, chunk.chunk_index}),
+                timeout_ms)) {
             error_out = "failed sending DOWNLOAD_CHUNK";
             return false;
         }
@@ -117,7 +123,8 @@ bool download_chunk_from_replica(const NodeEndpoint& replica,
         if (!decode_header(hdr_bytes.data(), hdr_bytes.size(), hdr) ||
             !validate_header(hdr) ||
             static_cast<MsgType>(hdr.msg_type) != MsgType::DOWNLOAD_RESP ||
-            hdr.payload_len != DOWNLOAD_RESP_PREFIX_SIZE + chunk.expected_size) {
+            hdr.payload_len !=
+                DOWNLOAD_RESP_PREFIX_SIZE + chunk.expected_size) {
             error_out = "invalid DOWNLOAD_RESP header";
             return false;
         }
@@ -133,11 +140,13 @@ bool download_chunk_from_replica(const NodeEndpoint& replica,
             return false;
         }
 
-        dfg::crypto::IncrementalHasher chunk_sha256(dfg::crypto::HashAlgorithm::Sha256);
+        dfg::crypto::IncrementalHasher chunk_sha256(
+            dfg::crypto::HashAlgorithm::Sha256);
         uint8_t buf[kIoBufSize];
         uint64_t remaining = chunk_len;
         while (remaining > 0) {
-            const std::size_t want = static_cast<std::size_t>(std::min<uint64_t>(remaining, sizeof(buf)));
+            const std::size_t want = static_cast<std::size_t>(
+                std::min<uint64_t>(remaining, sizeof(buf)));
             if (!conn.recv_exact(buf, want, timeout_ms)) {
                 error_out = "interrupted while downloading chunk bytes";
                 return false;
@@ -148,16 +157,22 @@ bool download_chunk_from_replica(const NodeEndpoint& replica,
             std::size_t off = 0;
             while (off < want) {
                 const ssize_t w = ::write(out_fd, buf + off, want - off);
-                if (w > 0) off += static_cast<std::size_t>(w);
-                else if (w < 0 && errno == EINTR) continue;
-                else { error_out = "failed writing output file"; return false; }
+                if (w > 0) {
+                    off += static_cast<std::size_t>(w);
+                } else if (w < 0 && errno == EINTR) {
+                    continue;
+                } else {
+                    error_out = "failed writing output file";
+                    return false;
+                }
             }
             remaining -= want;
         }
 
         const auto digest = chunk_sha256.finalize();
         if (digest.size() != chunk.expected_sha256.size() ||
-            std::memcmp(digest.data(), chunk.expected_sha256.data(), digest.size()) != 0) {
+            std::memcmp(digest.data(), chunk.expected_sha256.data(),
+                        digest.size()) != 0) {
             error_out = "downloaded chunk SHA-256 mismatch";
             return false;
         }

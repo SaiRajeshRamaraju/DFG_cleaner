@@ -12,18 +12,20 @@
 
 namespace dfg::server_common {
 
-// Shared startup, signal-handling, logging, and port-validation helpers used by every
-// server executable (dfg-head-server, dfg-chunk-server, and future roles like a load
-// balancer or GC worker).
+// Shared startup, signal-handling, logging, and port-validation helpers used by
+// every server executable (dfg-head-server, dfg-chunk-server, and future roles
+// like a load balancer or GC worker).
 //
 // Why this header exists:
-//   Each plane has its own executable target and small main.cpp (~50-80 lines) rather
-//   than one binary switching on a runtime --type flag or #ifdef branches. That keeps
-//   plane dependencies isolated at link time (e.g. Redis stays in the control plane,
-//   disk storage deps stay in the data plane) while avoiding duplicated boilerplate.
+//   Each plane has its own executable target and small main.cpp (~50-80 lines)
+//   rather than one binary switching on a runtime --type flag or #ifdef
+//   branches. That keeps plane dependencies isolated at link time (e.g. Redis
+//   stays in the control plane, disk storage deps stay in the data plane) while
+//   avoiding duplicated boilerplate.
 //
-// Rule: DO NOT include plane-specific headers (metadata_store.hpp, chunk_store.hpp,
-// head_server.hpp, chunk_server.hpp) here, or both planes will lose link isolation.
+// Rule: DO NOT include plane-specific headers (metadata_store.hpp,
+// chunk_store.hpp, head_server.hpp, chunk_server.hpp) here, or both planes will
+// lose link isolation.
 
 inline volatile std::sig_atomic_t g_stop_requested = 0;
 
@@ -58,15 +60,23 @@ inline void log_error(std::string_view component, std::string_view message) {
     std::cerr << "[" << component << "] error: " << message << "\n";
 }
 
+inline bool is_version_flag(int argc, char* const* argv) noexcept {
+    if (argc != 2 || !argv || !argv[1]) {
+        return false;
+    }
+    const std::string_view arg(argv[1]);
+    return arg == "--version" || arg == "-v";
+}
+
 inline uint16_t validate_port(int port_int) {
     if (port_int < 0 || port_int > 65535) {
-        throw std::invalid_argument("invalid port: " + std::to_string(port_int));
+        throw std::invalid_argument("invalid port: " +
+                                    std::to_string(port_int));
     }
     return static_cast<uint16_t>(port_int);
 }
 
-template <typename ServerT>
-void wait_until_signal(ServerT& server) {
+template <typename ServerT> void wait_until_signal(ServerT& server) {
     while (!g_stop_requested && server.is_running()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

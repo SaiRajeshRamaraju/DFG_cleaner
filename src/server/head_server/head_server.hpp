@@ -25,8 +25,9 @@ struct HeadServerConfig {
     uint16_t port = 0;
     std::string head_id = "head-1";
     std::size_t replication_factor = 1;
-    // 0 = server-owned tier policy (16 MiB for files <= 1 GiB, 64 MiB for files > 1 GiB).
-    // Non-zero overrides the tier policy with a fixed chunk size (useful for tests).
+    // 0 = server-owned tier policy (16 MiB for files <= 1 GiB, 64 MiB for files
+    // > 1 GiB). Non-zero overrides the tier policy with a fixed chunk size
+    // (useful for tests).
     uint64_t chunk_size_bytes = 0;
     uint64_t small_chunk_size = dfg::protocol::SMALL_CHUNK_SIZE;
     uint64_t large_chunk_size = dfg::protocol::LARGE_CHUNK_SIZE;
@@ -42,11 +43,13 @@ struct HeadServerConfig {
     std::chrono::seconds verification_lease{300};
 };
 
-// Control-plane head server coordinating the epoll loop and bounded worker pools.
-// RPC dispatch, zero-copy forwarding, and SHA-512 verification live in dedicated modules.
+// Control-plane head server coordinating the epoll loop and bounded worker
+// pools. RPC dispatch, zero-copy forwarding, and SHA-512 verification live in
+// dedicated modules.
 class HeadServer {
 public:
-    HeadServer(HeadServerConfig config, dfg::metadata::IMetadataStore& metadata);
+    HeadServer(HeadServerConfig config,
+               dfg::metadata::IMetadataStore& metadata);
     ~HeadServer();
 
     HeadServer(const HeadServer&) = delete;
@@ -76,9 +79,12 @@ private:
     void close_session(int fd);
     void update_epoll_events(int fd, bool want_write);
     void queue_response(ClientSession& session, dfg::protocol::MsgType type,
-                        const std::vector<uint8_t>& payload, bool close_after = false);
-    void queue_error(ClientSession& session, dfg::protocol::MsgType error_msg_type,
-                     dfg::protocol::ErrorCode code, const std::string& message, bool close_after = false);
+                        const std::vector<uint8_t>& payload,
+                        bool close_after = false);
+    void queue_error(ClientSession& session,
+                     dfg::protocol::MsgType error_msg_type,
+                     dfg::protocol::ErrorCode code, const std::string& message,
+                     bool close_after = false);
     bool process_session_buffer(int fd, ClientSession& session);
     bool enqueue_verification(const dfg::protocol::Sha512Digest& file_hash);
 

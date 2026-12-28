@@ -11,11 +11,12 @@
 namespace dfg::head_server {
 namespace {
 
-std::vector<dfg::metadata::NodeEndpoint> parse_initial_chunk_servers(
-    const dfg::config::JsonValue& root) {
+std::vector<dfg::metadata::NodeEndpoint>
+parse_initial_chunk_servers(const dfg::config::JsonValue& root) {
     std::vector<dfg::metadata::NodeEndpoint> servers;
     const auto* list = dfg::config::cfg_array(root, "chunk_servers");
-    if (!list) return servers;
+    if (!list)
+        return servers;
 
     servers.reserve(list->as_array().size());
     for (const auto& entry : list->as_array()) {
@@ -31,16 +32,18 @@ std::vector<dfg::metadata::NodeEndpoint> parse_initial_chunk_servers(
             const std::string& raw = entry.as_string();
             const auto eq = raw.find('=');
             node_id = (eq == std::string::npos) ? "" : raw.substr(0, eq);
-            const std::string ep = (eq == std::string::npos) ? raw : raw.substr(eq + 1);
+            const std::string ep =
+                (eq == std::string::npos) ? raw : raw.substr(eq + 1);
             const auto parsed = dfg::net::parse_host_port(ep);
             if (!parsed.has_value()) {
-                throw std::invalid_argument("invalid chunk_servers entry: " + raw);
+                throw std::invalid_argument("invalid chunk_servers entry: " +
+                                            raw);
             }
             host = parsed->first;
             port = parsed->second;
         } else {
-            throw std::invalid_argument(
-                "chunk_servers entries must be objects or '[id=]host:port' strings");
+            throw std::invalid_argument("chunk_servers entries must be objects "
+                                        "or '[id=]host:port' strings");
         }
 
         if (node_id.empty()) {
@@ -55,7 +58,8 @@ std::vector<dfg::metadata::NodeEndpoint> parse_initial_chunk_servers(
 
 HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
     if (!root.is_object()) {
-        throw std::invalid_argument("head server config root must be a JSON object");
+        throw std::invalid_argument(
+            "head server config root must be a JSON object");
     }
 
     HeadAppConfig app_cfg;
@@ -66,7 +70,8 @@ HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
     cfg.bind_host = dfg::config::cfg_string(root, "host", "0.0.0.0");
     cfg.port = dfg::config::cfg_port(root, "port", /*allow_zero=*/true);
     const auto node_id = dfg::config::cfg_string(root, "node_id", "");
-    cfg.head_id = node_id.empty() ? ("head-" + std::to_string(cfg.port)) : node_id;
+    cfg.head_id =
+        node_id.empty() ? ("head-" + std::to_string(cfg.port)) : node_id;
 
     const int rf = dfg::config::cfg_int(root, "replication_factor", 1);
     if (rf <= 0) {
@@ -78,7 +83,8 @@ HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
         root, "max_chunk_size", dfg::protocol::MAX_CHUNK_PAYLOAD_LEN);
     cfg.chunk_size_bytes = dfg::config::cfg_u64(root, "chunk_size_override", 0);
     if (cfg.chunk_size_bytes > cfg.max_chunk_size) {
-        throw std::invalid_argument("chunk_size_override exceeds max_chunk_size");
+        throw std::invalid_argument(
+            "chunk_size_override exceeds max_chunk_size");
     }
     cfg.small_chunk_size = dfg::config::cfg_u64(
         root, "small_chunk_size", dfg::protocol::SMALL_CHUNK_SIZE);
@@ -86,13 +92,19 @@ HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
         root, "large_chunk_size", dfg::protocol::LARGE_CHUNK_SIZE);
     cfg.large_file_threshold = dfg::config::cfg_u64(
         root, "large_file_threshold", dfg::protocol::LARGE_FILE_THRESHOLD);
-    cfg.manifest_batch_size = dfg::config::cfg_u32(
-        root, "manifest_batch_size", dfg::protocol::DEFAULT_MANIFEST_BATCH_SIZE);
-    cfg.max_parallel_connections = dfg::config::cfg_u32(root, "max_parallel_connections", 4);
-    cfg.upload_workers = static_cast<std::size_t>(dfg::config::cfg_u64(root, "upload_workers", 4));
-    cfg.verify_workers = static_cast<std::size_t>(dfg::config::cfg_u64(root, "verify_workers", 2));
-    cfg.max_upload_queue = static_cast<std::size_t>(dfg::config::cfg_u64(root, "max_upload_queue", 64));
-    cfg.max_verify_queue = static_cast<std::size_t>(dfg::config::cfg_u64(root, "max_verify_queue", 64));
+    cfg.manifest_batch_size =
+        dfg::config::cfg_u32(root, "manifest_batch_size",
+                             dfg::protocol::DEFAULT_MANIFEST_BATCH_SIZE);
+    cfg.max_parallel_connections =
+        dfg::config::cfg_u32(root, "max_parallel_connections", 4);
+    cfg.upload_workers = static_cast<std::size_t>(
+        dfg::config::cfg_u64(root, "upload_workers", 4));
+    cfg.verify_workers = static_cast<std::size_t>(
+        dfg::config::cfg_u64(root, "verify_workers", 2));
+    cfg.max_upload_queue = static_cast<std::size_t>(
+        dfg::config::cfg_u64(root, "max_upload_queue", 64));
+    cfg.max_verify_queue = static_cast<std::size_t>(
+        dfg::config::cfg_u64(root, "max_verify_queue", 64));
     cfg.io_timeout_ms = dfg::config::cfg_int(root, "io_timeout_ms", 30000);
     cfg.verification_lease = std::chrono::seconds(
         dfg::config::cfg_u64(root, "verification_lease_sec", 300));

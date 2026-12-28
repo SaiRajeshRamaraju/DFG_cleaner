@@ -28,8 +28,7 @@ void discard_pipe_bytes(int pipe_read_fd, std::size_t bytes) noexcept {
     }
 }
 
-void retire_replica(std::size_t idx,
-                    SpliceFanoutResult& result,
+void retire_replica(std::size_t idx, SpliceFanoutResult& result,
                     std::vector<PipePair>& pipes,
                     std::vector<std::size_t>& pending) noexcept {
     result.replica_ok[idx] = false;
@@ -40,8 +39,7 @@ void retire_replica(std::size_t idx,
 bool drain_replica_pipes(const std::vector<int>& dst_fds,
                          std::vector<PipePair>& pipes,
                          std::vector<std::size_t>& pending,
-                         SpliceFanoutResult& result,
-                         int progress_timeout_ms) {
+                         SpliceFanoutResult& result, int progress_timeout_ms) {
     using Clock = std::chrono::steady_clock;
     const std::size_t count = dst_fds.size();
     std::vector<Clock::time_point> last_progress(count, Clock::now());
@@ -54,15 +52,18 @@ bool drain_replica_pipes(const std::vector<int>& dst_fds,
 
         for (std::size_t i = 0; i < count; ++i) {
             while (result.replica_ok[i] && pending[i] > 0) {
-                const ssize_t out = ::splice(pipes[i].read_fd(), nullptr, dst_fds[i], nullptr,
-                                             pending[i], SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
+                const ssize_t out =
+                    ::splice(pipes[i].read_fd(), nullptr, dst_fds[i], nullptr,
+                             pending[i], SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
                 if (out > 0) {
                     pending[i] -= static_cast<std::size_t>(out);
                     last_progress[i] = Clock::now();
                     continue;
                 }
-                if (out < 0 && errno == EINTR) continue;
-                if (out < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+                if (out < 0 && errno == EINTR)
+                    continue;
+                if (out < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                    break;
                 retire_replica(i, result, pipes, pending);
                 break;
             }
@@ -75,15 +76,19 @@ bool drain_replica_pipes(const std::vector<int>& dst_fds,
             }
         }
 
-        if (pfds.empty()) return true;
+        if (pfds.empty())
+            return true;
 
         int min_wait_ms = progress_timeout_ms;
         const auto now = Clock::now();
         bool any_pending = false;
         if (progress_timeout_ms > 0) {
             for (std::size_t idx : indices) {
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress[idx]);
-                const int rem = progress_timeout_ms - static_cast<int>(elapsed.count());
+                const auto elapsed =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        now - last_progress[idx]);
+                const int rem =
+                    progress_timeout_ms - static_cast<int>(elapsed.count());
                 if (rem <= 0) {
                     retire_replica(idx, result, pipes, pending);
                 } else {
@@ -95,22 +100,29 @@ bool drain_replica_pipes(const std::vector<int>& dst_fds,
             min_wait_ms = (progress_timeout_ms < 0) ? -1 : 0;
             any_pending = true;
         }
-        if (!any_pending) return true;
+        if (!any_pending)
+            return true;
 
         const int prc = ::poll(pfds.data(), pfds.size(), min_wait_ms);
-        if (prc < 0 && errno == EINTR) continue;
+        if (prc < 0 && errno == EINTR)
+            continue;
         if (prc < 0) {
             for (std::size_t idx : indices) {
-                if (pending[idx] > 0) retire_replica(idx, result, pipes, pending);
+                if (pending[idx] > 0)
+                    retire_replica(idx, result, pipes, pending);
             }
             return true;
         }
         if (prc == 0 && progress_timeout_ms >= 0) {
             const auto check_now = Clock::now();
             for (std::size_t idx : indices) {
-                if (!result.replica_ok[idx] || pending[idx] == 0) continue;
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(check_now - last_progress[idx]);
-                if (elapsed.count() >= progress_timeout_ms) retire_replica(idx, result, pipes, pending);
+                if (!result.replica_ok[idx] || pending[idx] == 0)
+                    continue;
+                const auto elapsed =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        check_now - last_progress[idx]);
+                if (elapsed.count() >= progress_timeout_ms)
+                    retire_replica(idx, result, pipes, pending);
             }
         } else {
             for (std::size_t j = 0; j < pfds.size(); ++j) {
@@ -144,7 +156,8 @@ SpliceFanoutResult splice_to_replicas(int src_fd,
 
     const std::size_t count = dst_fds.size();
     for (std::size_t i = 0; i < count; ++i) {
-        if (dst_fds[i] < 0) result.replica_ok[i] = false;
+        if (dst_fds[i] < 0)
+            result.replica_ok[i] = false;
     }
 
     std::vector<PipePair> pipes(count);
@@ -160,19 +173,23 @@ SpliceFanoutResult splice_to_replicas(int src_fd,
     result.source_ok = true;
 
     while (remaining > 0) {
-        const std::size_t want = static_cast<std::size_t>(std::min<uint64_t>(remaining, batch_cap));
+        const std::size_t want =
+            static_cast<std::size_t>(std::min<uint64_t>(remaining, batch_cap));
         ssize_t in_bytes = -1;
         while (true) {
             in_bytes = ::splice(src_fd, nullptr, in_pipe.write_fd(), nullptr,
                                 want, SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
-            if (in_bytes > 0) break;
+            if (in_bytes > 0)
+                break;
             if (in_bytes == 0) {
                 result.source_ok = false;
                 break;
             }
-            if (errno == EINTR) continue;
+            if (errno == EINTR)
+                continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                if (!detail::wait_single_fd(src_fd, POLLIN, progress_timeout_ms)) {
+                if (!detail::wait_single_fd(src_fd, POLLIN,
+                                            progress_timeout_ms)) {
                     result.source_ok = false;
                     break;
                 }
@@ -195,12 +212,16 @@ SpliceFanoutResult splice_to_replicas(int src_fd,
         pending[count - 1] = n;
 
         for (std::size_t i = 0; i + 1 < count; ++i) {
-            if (!result.replica_ok[i]) continue;
-            const ssize_t teed = ::tee(in_pipe.read_fd(), pipes[i].write_fd(), n, SPLICE_F_NONBLOCK);
+            if (!result.replica_ok[i])
+                continue;
+            const ssize_t teed = ::tee(in_pipe.read_fd(), pipes[i].write_fd(),
+                                       n, SPLICE_F_NONBLOCK);
             if (teed == static_cast<ssize_t>(n)) {
                 pending[i] = n;
             } else {
-                if (teed > 0) discard_pipe_bytes(pipes[i].read_fd(), static_cast<std::size_t>(teed));
+                if (teed > 0)
+                    discard_pipe_bytes(pipes[i].read_fd(),
+                                       static_cast<std::size_t>(teed));
                 result.replica_ok[i] = false;
             }
         }
@@ -210,31 +231,42 @@ SpliceFanoutResult splice_to_replicas(int src_fd,
             pending[count - 1] = 0;
         }
 
-        drain_replica_pipes(dst_fds, pipes, pending, result, progress_timeout_ms);
+        drain_replica_pipes(dst_fds, pipes, pending, result,
+                            progress_timeout_ms);
     }
 
     return result;
 }
 
-bool sendfile_all(int dst_fd, int file_fd, off_t offset, uint64_t length, int progress_timeout_ms) {
-    if (length == 0) return true;
-    if (dst_fd < 0 || file_fd < 0) return false;
+bool sendfile_all(int dst_fd, int file_fd, off_t offset, uint64_t length,
+                  int progress_timeout_ms) {
+    if (length == 0)
+        return true;
+    if (dst_fd < 0 || file_fd < 0)
+        return false;
 
     uint64_t remaining = length;
     off_t current_offset = offset;
     while (remaining > 0) {
-        const std::size_t to_send = static_cast<std::size_t>(std::min<uint64_t>(remaining, 1024ULL * 1024ULL));
-        const ssize_t sent = ::sendfile(dst_fd, file_fd, &current_offset, to_send);
+        const std::size_t to_send = static_cast<std::size_t>(
+            std::min<uint64_t>(remaining, 1024ULL * 1024ULL));
+        const ssize_t sent =
+            ::sendfile(dst_fd, file_fd, &current_offset, to_send);
         if (sent > 0) {
             remaining -= static_cast<uint64_t>(sent);
             continue;
         }
-        if (sent == 0) return false;
-        if (errno == EINTR) continue;
+        if (sent == 0)
+            return false;
+        if (errno == EINTR)
+            continue;
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             short revents = 0;
-            if (!detail::wait_single_fd(dst_fd, POLLOUT, progress_timeout_ms, &revents)) return false;
-            if ((revents & POLLERR) != 0) return false;
+            if (!detail::wait_single_fd(dst_fd, POLLOUT, progress_timeout_ms,
+                                        &revents))
+                return false;
+            if ((revents & POLLERR) != 0)
+                return false;
             continue;
         }
         return false;

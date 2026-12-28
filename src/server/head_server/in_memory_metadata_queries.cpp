@@ -11,43 +11,60 @@ std::string hash_key(const Sha512Digest& h) {
 }
 
 template <typename Predicate>
-std::vector<ChunkRange> collect_ranges(std::size_t total, Predicate is_missing) {
+std::vector<ChunkRange> collect_ranges(std::size_t total,
+                                       Predicate is_missing) {
     std::vector<ChunkRange> ranges;
     for (std::size_t i = 0; i < total;) {
-        if (!is_missing(i)) { ++i; continue; }
+        if (!is_missing(i)) {
+            ++i;
+            continue;
+        }
         const std::size_t start = i;
-        while (i < total && is_missing(i)) ++i;
-        ranges.push_back(ChunkRange{static_cast<uint64_t>(start), static_cast<uint64_t>(i - start)});
+        while (i < total && is_missing(i))
+            ++i;
+        ranges.push_back(ChunkRange{static_cast<uint64_t>(start),
+                                    static_cast<uint64_t>(i - start)});
     }
     return ranges;
 }
 
 } // namespace
 
-std::vector<ChunkRange> InMemoryMetadataStore::build_missing_manifest_ranges(const ContentRecord& rec) {
-    return collect_ranges(rec.chunks.size(), [&](std::size_t i) { return !rec.chunks[i].manifest_present; });
+std::vector<ChunkRange>
+InMemoryMetadataStore::build_missing_manifest_ranges(const ContentRecord& rec) {
+    return collect_ranges(rec.chunks.size(), [&](std::size_t i) {
+        return !rec.chunks[i].manifest_present;
+    });
 }
 
-std::vector<ChunkRange> InMemoryMetadataStore::build_missing_chunk_ranges(const ContentRecord& rec) {
-    return collect_ranges(rec.chunks.size(), [&](std::size_t i) { return !rec.chunks[i].accepted; });
+std::vector<ChunkRange>
+InMemoryMetadataStore::build_missing_chunk_ranges(const ContentRecord& rec) {
+    return collect_ranges(rec.chunks.size(), [&](std::size_t i) {
+        return !rec.chunks[i].accepted;
+    });
 }
 
 std::vector<NodeEndpoint> InMemoryMetadataStore::select_replica_nodes_locked(
     const ContentRecord& rec, uint64_t chunk_index, std::size_t count) const {
-    if (nodes_.empty() || count == 0) return {};
+    if (nodes_.empty() || count == 0)
+        return {};
     std::vector<NodeEndpoint> sorted;
     sorted.reserve(nodes_.size());
-    for (const auto& [_, endpoint] : nodes_) sorted.push_back(endpoint);
-    std::sort(sorted.begin(), sorted.end(), [](const NodeEndpoint& a, const NodeEndpoint& b) {
-        return a.node_id < b.node_id;
-    });
+    for (const auto& [_, endpoint] : nodes_)
+        sorted.push_back(endpoint);
+    std::sort(sorted.begin(), sorted.end(),
+              [](const NodeEndpoint& a, const NodeEndpoint& b) {
+                  return a.node_id < b.node_id;
+              });
     const std::size_t n = sorted.size();
     const std::size_t take = std::min(count, n);
     const std::size_t offset = (static_cast<std::size_t>(rec.file_hash[0]) +
-                                static_cast<std::size_t>(chunk_index)) % n;
+                                static_cast<std::size_t>(chunk_index)) %
+                               n;
     std::vector<NodeEndpoint> picked;
     picked.reserve(take);
-    for (std::size_t i = 0; i < take; ++i) picked.push_back(sorted[(offset + i) % n]);
+    for (std::size_t i = 0; i < take; ++i)
+        picked.push_back(sorted[(offset + i) % n]);
     return picked;
 }
 
@@ -55,33 +72,63 @@ std::vector<NodeEndpoint> InMemoryMetadataStore::list_chunk_servers() const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<NodeEndpoint> out;
     out.reserve(nodes_.size());
-    for (const auto& [_, endpoint] : nodes_) out.push_back(endpoint);
+    for (const auto& [_, endpoint] : nodes_)
+        out.push_back(endpoint);
     return out;
 }
 
-ChunkTransferPlan InMemoryMetadataStore::get_chunk_transfer_plan(
-    const Sha512Digest& file_hash, uint64_t chunk_index, std::size_t required_replicas) {
+ChunkTransferPlan
+InMemoryMetadataStore::get_chunk_transfer_plan(const Sha512Digest& file_hash,
+                                               uint64_t chunk_index,
+                                               std::size_t required_replicas) {
     const std::string key = hash_key(file_hash);
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = contents_.find(key);
-    if (it == contents_.end()) return {false, false, ErrorCode::NotFound, "content record not found", 0, 0, {}, {}, {}};
+    if (it == contents_.end())
+        return {false,
+                false,
+                ErrorCode::NotFound,
+                "content record not found",
+                0,
+                0,
+                {},
+                {},
+                {}};
 
     const ContentRecord& rec = it->second;
     if (!rec.manifest_sealed) {
-        return {false, false, ErrorCode::ManifestIncomplete, "manifest must be finalized before uploading chunks", 0, 0, {}, {}, {}};
+        return {false,
+                false,
+                ErrorCode::ManifestIncomplete,
+                "manifest must be finalized before uploading chunks",
+                0,
+                0,
+                {},
+                {},
+                {}};
     }
     if (chunk_index >= rec.chunk_count) {
-        return {false, false, ErrorCode::InvalidMetadata, "chunk_index out of range", 0, 0, {}, {}, {}};
+        return {false,
+                false,
+                ErrorCode::InvalidMetadata,
+                "chunk_index out of range",
+                0,
+                0,
+                {},
+                {},
+                {}};
     }
 
-    const ChunkRecord& chunk = rec.chunks[static_cast<std::size_t>(chunk_index)];
+    const ChunkRecord& chunk =
+        rec.chunks[static_cast<std::size_t>(chunk_index)];
     ChunkTransferPlan plan;
     plan.file_size_bytes = rec.file_size_bytes;
     plan.expected_size = chunk.expected_size;
     plan.expected_sha256 = chunk.expected_sha256;
     plan.already_accepted = chunk.accepted;
     for (const auto& node_id : chunk.accepted_replicas) {
-        if (auto nit = nodes_.find(node_id); nit != nodes_.end()) plan.accepted_replicas.push_back(nit->second);
+        if (auto nit = nodes_.find(node_id); nit != nodes_.end())
+            plan.accepted_replicas.push_back(nit->second);
     }
     if (plan.already_accepted) {
         plan.ok = true;
@@ -89,87 +136,116 @@ ChunkTransferPlan InMemoryMetadataStore::get_chunk_transfer_plan(
     }
     if (nodes_.size() < required_replicas) {
         plan.error_code = ErrorCode::MetadataUnavailable;
-        plan.error_message = "insufficient healthy chunk servers for replication factor " +
-            std::to_string(required_replicas) + " (available=" + std::to_string(nodes_.size()) + ")";
+        plan.error_message =
+            "insufficient healthy chunk servers for replication factor " +
+            std::to_string(required_replicas) +
+            " (available=" + std::to_string(nodes_.size()) + ")";
         return plan;
     }
 
-    const auto candidates = select_replica_nodes_locked(rec, chunk_index, nodes_.size());
+    const auto candidates =
+        select_replica_nodes_locked(rec, chunk_index, nodes_.size());
     for (const auto& node : candidates) {
-        if (chunk.accepted_replicas.size() + plan.target_replicas.size() >= required_replicas) break;
-        if (chunk.accepted_replicas.count(node.node_id) == 0) plan.target_replicas.push_back(node);
+        if (chunk.accepted_replicas.size() + plan.target_replicas.size() >=
+            required_replicas)
+            break;
+        if (chunk.accepted_replicas.count(node.node_id) == 0)
+            plan.target_replicas.push_back(node);
     }
     plan.ok = true;
     return plan;
 }
 
-std::optional<UploadStatusResponse> InMemoryMetadataStore::get_upload_status(const Sha512Digest& file_hash) const {
+std::optional<UploadStatusResponse>
+InMemoryMetadataStore::get_upload_status(const Sha512Digest& file_hash) const {
     const std::string key = hash_key(file_hash);
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = contents_.find(key);
-    if (it == contents_.end()) return std::nullopt;
+    if (it == contents_.end())
+        return std::nullopt;
     const ContentRecord& rec = it->second;
     UploadStatusResponse resp;
     resp.file_hash = rec.file_hash;
     resp.state = rec.state;
     resp.chunk_count = rec.chunk_count;
     resp.accepted_count = rec.accepted_chunk_count;
-    if (!rec.manifest_sealed) resp.missing_manifest_ranges = build_missing_manifest_ranges(rec);
+    if (!rec.manifest_sealed)
+        resp.missing_manifest_ranges = build_missing_manifest_ranges(rec);
     resp.missing_chunks = build_missing_chunk_ranges(rec);
     resp.message = rec.failure_reason;
     return resp;
 }
 
-std::optional<VerificationPlan> InMemoryMetadataStore::get_verification_plan(const Sha512Digest& file_hash) const {
+std::optional<VerificationPlan> InMemoryMetadataStore::get_verification_plan(
+    const Sha512Digest& file_hash) const {
     const std::string key = hash_key(file_hash);
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = contents_.find(key);
-    if (it == contents_.end()) return std::nullopt;
+    if (it == contents_.end())
+        return std::nullopt;
     const ContentRecord& rec = it->second;
-    VerificationPlan plan{rec.file_hash, rec.file_size_bytes, rec.chunk_size_bytes, {}};
+    VerificationPlan plan{
+        rec.file_hash, rec.file_size_bytes, rec.chunk_size_bytes, {}};
     plan.chunks.reserve(rec.chunks.size());
     for (uint64_t i = 0; i < rec.chunk_count; ++i) {
         const ChunkRecord& c = rec.chunks[static_cast<std::size_t>(i)];
         VerificationChunkPlan cp{i, c.expected_size, c.expected_sha256, {}};
         for (const auto& node_id : c.accepted_replicas) {
-            if (auto nit = nodes_.find(node_id); nit != nodes_.end()) cp.replicas.push_back(nit->second);
+            if (auto nit = nodes_.find(node_id); nit != nodes_.end())
+                cp.replicas.push_back(nit->second);
         }
         plan.chunks.push_back(std::move(cp));
     }
     return plan;
 }
 
-std::optional<MetadataResponse> InMemoryMetadataStore::get_file_metadata(const std::string& file_name) const {
+std::optional<MetadataResponse>
+InMemoryMetadataStore::get_file_metadata(const std::string& file_name) const {
     const auto norm_opt = normalize_filename(file_name);
-    if (!norm_opt.has_value()) return std::nullopt;
+    if (!norm_opt.has_value())
+        return std::nullopt;
     std::lock_guard<std::mutex> lock(mutex_);
     auto fn_it = filenames_.find(*norm_opt);
-    if (fn_it == filenames_.end()) return std::nullopt;
+    if (fn_it == filenames_.end())
+        return std::nullopt;
     auto content_it = contents_.find(fn_it->second);
-    if (content_it == contents_.end() || content_it->second.state != ContentState::Committed) return std::nullopt;
+    if (content_it == contents_.end() ||
+        content_it->second.state != ContentState::Committed)
+        return std::nullopt;
 
     const ContentRecord& rec = content_it->second;
-    MetadataResponse resp{*norm_opt, rec.file_hash, rec.file_size_bytes, rec.chunk_size_bytes, {}};
+    MetadataResponse resp{*norm_opt,
+                          rec.file_hash,
+                          rec.file_size_bytes,
+                          rec.chunk_size_bytes,
+                          {}};
     resp.chunks.reserve(rec.chunks.size());
     for (uint64_t i = 0; i < rec.chunk_count; ++i) {
         const ChunkRecord& c = rec.chunks[static_cast<std::size_t>(i)];
-        dfg::protocol::ChunkLocationInfo loc{i, c.expected_size, c.expected_sha256, {}};
+        dfg::protocol::ChunkLocationInfo loc{
+            i, c.expected_size, c.expected_sha256, {}};
         for (const auto& node_id : c.accepted_replicas) {
-            if (auto nit = nodes_.find(node_id); nit != nodes_.end()) loc.replicas.push_back(nit->second);
+            if (auto nit = nodes_.find(node_id); nit != nodes_.end())
+                loc.replicas.push_back(nit->second);
         }
         resp.chunks.push_back(std::move(loc));
     }
     return resp;
 }
 
-ListFilesResponse InMemoryMetadataStore::list_committed_files(uint32_t limit, const std::string& cursor) const {
-    const uint32_t bounded_limit = (limit == 0) ? 40U : std::min<uint32_t>(limit, 1000U);
+ListFilesResponse
+InMemoryMetadataStore::list_committed_files(uint32_t limit,
+                                            const std::string& cursor) const {
+    const uint32_t bounded_limit =
+        (limit == 0) ? 40U : std::min<uint32_t>(limit, 1000U);
     std::lock_guard<std::mutex> lock(mutex_);
     std::map<std::string, const ContentRecord*> committed;
     for (const auto& [name, key] : filenames_) {
-        if (!cursor.empty() && name <= cursor) continue;
+        if (!cursor.empty() && name <= cursor)
+            continue;
         auto it = contents_.find(key);
-        if (it != contents_.end() && it->second.state == ContentState::Committed) {
+        if (it != contents_.end() &&
+            it->second.state == ContentState::Committed) {
             committed.emplace(name, &it->second);
         }
     }

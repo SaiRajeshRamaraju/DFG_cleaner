@@ -119,6 +119,7 @@ if(DFG_BUILD_CLIENT)
 
     add_executable(dfg-client
         client/client_config.cpp
+        client/client_cli.cpp
         client/main.cpp
     )
     target_link_libraries(dfg-client PRIVATE dfg_client_lib dfg_config)
@@ -178,6 +179,7 @@ if(DFG_BUILD_TESTS AND DFG_BUILD_HEAD_SERVER AND DFG_BUILD_CHUNK_SERVER AND DFG_
         server/head_server/head_config.cpp
         server/chunk_server/chunk_config.cpp
         client/client_config.cpp
+        client/client_cli.cpp
     )
     target_link_libraries(config_test PRIVATE dfg_config dfg_net dfg_crypto)
     target_compile_definitions(config_test PRIVATE

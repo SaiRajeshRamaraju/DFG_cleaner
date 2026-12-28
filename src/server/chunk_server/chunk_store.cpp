@@ -16,35 +16,24 @@ std::atomic<uint64_t> g_temp_seq{0};
 
 class FileChunkWriteSession final : public IChunkWriteSession {
 public:
-    FileChunkWriteSession(std::filesystem::path tmp_path,
-                          std::filesystem::path final_path,
-                          std::filesystem::path shard_dir,
-                          std::filesystem::path file_dir,
-                          std::filesystem::path quarantine_dir,
-                          std::string file_hash_hex,
-                          uint64_t chunk_index,
-                          int tmp_fd,
-                          const Sha256Digest& expected_sha256,
-                          uint64_t expected_size,
-                          bool quarantine_corrupt_on_conflict,
-                          std::mutex& repair_mutex)
-        : tmp_path_(std::move(tmp_path)),
-          final_path_(std::move(final_path)),
-          shard_dir_(std::move(shard_dir)),
-          file_dir_(std::move(file_dir)),
+    FileChunkWriteSession(
+        std::filesystem::path tmp_path, std::filesystem::path final_path,
+        std::filesystem::path shard_dir, std::filesystem::path file_dir,
+        std::filesystem::path quarantine_dir, std::string file_hash_hex,
+        uint64_t chunk_index, int tmp_fd, const Sha256Digest& expected_sha256,
+        uint64_t expected_size, bool quarantine_corrupt_on_conflict,
+        std::mutex& repair_mutex)
+        : tmp_path_(std::move(tmp_path)), final_path_(std::move(final_path)),
+          shard_dir_(std::move(shard_dir)), file_dir_(std::move(file_dir)),
           quarantine_dir_(std::move(quarantine_dir)),
-          file_hash_hex_(std::move(file_hash_hex)),
-          chunk_index_(chunk_index),
-          tmp_fd_(tmp_fd),
-          expected_sha256_(expected_sha256),
+          file_hash_hex_(std::move(file_hash_hex)), chunk_index_(chunk_index),
+          tmp_fd_(tmp_fd), expected_sha256_(expected_sha256),
           expected_size_(expected_size),
           quarantine_corrupt_on_conflict_(quarantine_corrupt_on_conflict),
           repair_mutex_(repair_mutex),
           hasher_(dfg::crypto::HashAlgorithm::Sha256) {}
 
-    ~FileChunkWriteSession() override {
-        abort();
-    }
+    ~FileChunkWriteSession() override { abort(); }
 
     bool append(const void* data, std::size_t len) override {
         if (finished_ || tmp_fd_ < 0) {
@@ -76,13 +65,15 @@ public:
         if (failed_) {
             abort();
             outcome.status = ChunkWriteStatus::IoError;
-            outcome.error_message = "write session encountered an error during append";
+            outcome.error_message =
+                "write session encountered an error during append";
             return outcome;
         }
         if (bytes_written_ != expected_size_) {
             abort();
             outcome.status = ChunkWriteStatus::SizeMismatch;
-            outcome.error_message = "received byte count does not match expected chunk size";
+            outcome.error_message =
+                "received byte count does not match expected chunk size";
             return outcome;
         }
 
@@ -93,7 +84,8 @@ public:
             outcome.error_message = "unexpected SHA-256 digest length";
             return outcome;
         }
-        std::memcpy(outcome.verified_sha256.data(), digest_vec.data(), outcome.verified_sha256.size());
+        std::memcpy(outcome.verified_sha256.data(), digest_vec.data(),
+                    outcome.verified_sha256.size());
 
         if (outcome.verified_sha256 != expected_sha256_) {
             abort();
@@ -121,19 +113,23 @@ public:
             ::unlink(tmp_path_.c_str());
             finished_ = true;
             outcome.status = ChunkWriteStatus::IoError;
-            outcome.error_message = "failed to create chunk directory: " + ec.message();
+            outcome.error_message =
+                "failed to create chunk directory: " + ec.message();
             return outcome;
         }
 
-        // Durability barrier 2: atomic no-replace publication under (file_hash, chunk_index).
+        // Durability barrier 2: atomic no-replace publication under (file_hash,
+        // chunk_index).
         bool already_exists = false;
         int pub_errno = 0;
-        if (!publish_no_replace(tmp_path_, final_path_, already_exists, pub_errno)) {
+        if (!publish_no_replace(tmp_path_, final_path_, already_exists,
+                                pub_errno)) {
             if (!already_exists) {
                 ::unlink(tmp_path_.c_str());
                 finished_ = true;
                 outcome.status = ChunkWriteStatus::IoError;
-                outcome.error_message = "atomic publish failed: " + std::string(std::strerror(pub_errno));
+                outcome.error_message = "atomic publish failed: " +
+                                        std::string(std::strerror(pub_errno));
                 return outcome;
             }
             if (!resolve_existing_chunk(outcome)) {
@@ -141,7 +137,8 @@ public:
             }
         }
 
-        // Durability barrier 3: sync containing directory (and newly created namespace dirs).
+        // Durability barrier 3: sync containing directory (and newly created
+        // namespace dirs).
         if (!fsync_directory(file_dir_) ||
             (created_file_dir && !fsync_directory(shard_dir_)) ||
             (created_shard && !fsync_directory(shard_dir_.parent_path()))) {
@@ -178,7 +175,8 @@ private:
                digest_out == expected_sha256_;
     }
 
-    // Returns true only if the bad copy was quarantined and tmp_path_ was republished.
+    // Returns true only if the bad copy was quarantined and tmp_path_ was
+    // republished.
     bool resolve_existing_chunk(ChunkWriteOutcome& outcome) {
         Sha256Digest existing_digest{};
         if (existing_matches_expected(existing_digest)) {
@@ -193,11 +191,13 @@ private:
             ::unlink(tmp_path_.c_str());
             finished_ = true;
             outcome.status = ChunkWriteStatus::Conflict;
-            outcome.error_message = "existing published chunk conflicts with incoming metadata";
+            outcome.error_message =
+                "existing published chunk conflicts with incoming metadata";
             return false;
         }
 
-        // Serialize quarantine + recheck so concurrent repairs never quarantine a valid copy.
+        // Serialize quarantine + recheck so concurrent repairs never quarantine
+        // a valid copy.
         std::lock_guard<std::mutex> lock(repair_mutex_);
         if (existing_matches_expected(existing_digest)) {
             ::unlink(tmp_path_.c_str());
@@ -211,17 +211,20 @@ private:
         bool existed = false;
         std::string q_err;
         if (!quarantine_chunk_file(final_path_, quarantine_dir_, file_hash_hex_,
-                                   chunk_index_, quarantined_path, existed, q_err)) {
+                                   chunk_index_, quarantined_path, existed,
+                                   q_err)) {
             ::unlink(tmp_path_.c_str());
             finished_ = true;
             outcome.status = ChunkWriteStatus::IoError;
-            outcome.error_message = "failed to quarantine corrupted chunk: " + q_err;
+            outcome.error_message =
+                "failed to quarantine corrupted chunk: " + q_err;
             return false;
         }
 
         bool retry_exists = false;
         int retry_errno = 0;
-        if (!publish_no_replace(tmp_path_, final_path_, retry_exists, retry_errno)) {
+        if (!publish_no_replace(tmp_path_, final_path_, retry_exists,
+                                retry_errno)) {
             ::unlink(tmp_path_.c_str());
             finished_ = true;
             if (retry_exists) {
@@ -231,7 +234,8 @@ private:
                     return false;
                 }
                 outcome.status = ChunkWriteStatus::Conflict;
-                outcome.error_message = "existing published chunk still conflicts after quarantine";
+                outcome.error_message =
+                    "existing published chunk still conflicts after quarantine";
                 return false;
             }
             outcome.status = ChunkWriteStatus::IoError;
@@ -269,8 +273,8 @@ ChunkReadHandle::~ChunkReadHandle() {
 }
 
 ChunkReadHandle::ChunkReadHandle(ChunkReadHandle&& other) noexcept
-    : fd_(std::exchange(other.fd_, -1)),
-      size_(std::exchange(other.size_, 0)) {}
+    : fd_(std::exchange(other.fd_, -1)), size_(std::exchange(other.size_, 0)) {
+}
 
 ChunkReadHandle& ChunkReadHandle::operator=(ChunkReadHandle&& other) noexcept {
     if (this != &other) {
@@ -292,8 +296,7 @@ void ChunkReadHandle::close() noexcept {
 // --- FileChunkStore ---
 
 FileChunkStore::FileChunkStore(std::filesystem::path base_dir)
-    : base_dir_(std::move(base_dir)),
-      tmp_dir_(base_dir_ / ".tmp"),
+    : base_dir_(std::move(base_dir)), tmp_dir_(base_dir_ / ".tmp"),
       quarantine_dir_(base_dir_ / ".quarantine") {
     std::filesystem::create_directories(base_dir_);
     std::filesystem::create_directories(tmp_dir_);
@@ -303,37 +306,41 @@ FileChunkStore::FileChunkStore(std::filesystem::path base_dir)
 std::filesystem::path FileChunkStore::chunk_path(const Sha512Digest& file_hash,
                                                  uint64_t chunk_index) const {
     const std::string hex = dfg::crypto::digest_to_hex(file_hash);
-    return base_dir_ / hex.substr(0, 2) / hex / (std::to_string(chunk_index) + ".chunk");
+    return base_dir_ / hex.substr(0, 2) / hex /
+           (std::to_string(chunk_index) + ".chunk");
 }
 
-std::unique_ptr<IChunkWriteSession> FileChunkStore::begin_write(
-    const Sha512Digest& file_hash,
-    uint64_t chunk_index,
-    const Sha256Digest& expected_sha256,
-    uint64_t expected_size,
-    bool quarantine_corrupt_on_conflict) {
+std::unique_ptr<IChunkWriteSession>
+FileChunkStore::begin_write(const Sha512Digest& file_hash, uint64_t chunk_index,
+                            const Sha256Digest& expected_sha256,
+                            uint64_t expected_size,
+                            bool quarantine_corrupt_on_conflict) {
     const std::string hex = dfg::crypto::digest_to_hex(file_hash);
     const std::filesystem::path shard_dir = base_dir_ / hex.substr(0, 2);
     const std::filesystem::path file_dir = shard_dir / hex;
-    const std::filesystem::path final_path = file_dir / (std::to_string(chunk_index) + ".chunk");
+    const std::filesystem::path final_path =
+        file_dir / (std::to_string(chunk_index) + ".chunk");
 
     const uint64_t seq = g_temp_seq.fetch_add(1, std::memory_order_relaxed);
     const std::filesystem::path tmp_path =
-        tmp_dir_ / (std::to_string(::getpid()) + "_" + std::to_string(seq) + ".tmp");
+        tmp_dir_ /
+        (std::to_string(::getpid()) + "_" + std::to_string(seq) + ".tmp");
 
-    const int tmp_fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+    const int tmp_fd =
+        ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
     if (tmp_fd < 0) {
         return nullptr;
     }
 
     return std::make_unique<FileChunkWriteSession>(
-        tmp_path, final_path, shard_dir, file_dir, quarantine_dir_, hex, chunk_index,
-        tmp_fd, expected_sha256, expected_size, quarantine_corrupt_on_conflict, repair_mutex_);
+        tmp_path, final_path, shard_dir, file_dir, quarantine_dir_, hex,
+        chunk_index, tmp_fd, expected_sha256, expected_size,
+        quarantine_corrupt_on_conflict, repair_mutex_);
 }
 
-std::optional<ChunkReadHandle> FileChunkStore::open_read(
-    const Sha512Digest& file_hash,
-    uint64_t chunk_index) const {
+std::optional<ChunkReadHandle>
+FileChunkStore::open_read(const Sha512Digest& file_hash,
+                          uint64_t chunk_index) const {
     const std::filesystem::path path = chunk_path(file_hash, chunk_index);
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
@@ -349,17 +356,21 @@ std::optional<ChunkReadHandle> FileChunkStore::open_read(
     return ChunkReadHandle(fd, static_cast<uint64_t>(st.st_size));
 }
 
-bool FileChunkStore::exists(const Sha512Digest& file_hash, uint64_t chunk_index) const {
+bool FileChunkStore::exists(const Sha512Digest& file_hash,
+                            uint64_t chunk_index) const {
     std::error_code ec;
-    return std::filesystem::is_regular_file(chunk_path(file_hash, chunk_index), ec);
+    return std::filesystem::is_regular_file(chunk_path(file_hash, chunk_index),
+                                            ec);
 }
 
-bool FileChunkStore::remove(const Sha512Digest& file_hash, uint64_t chunk_index) {
+bool FileChunkStore::remove(const Sha512Digest& file_hash,
+                            uint64_t chunk_index) {
     const std::filesystem::path path = chunk_path(file_hash, chunk_index);
     if (::unlink(path.c_str()) == 0) {
         (void)fsync_directory(path.parent_path());
         std::error_code ec;
-        std::filesystem::remove(path.parent_path(), ec); // best-effort remove if empty
+        std::filesystem::remove(path.parent_path(),
+                                ec); // best-effort remove if empty
         return true;
     }
     return errno == ENOENT;

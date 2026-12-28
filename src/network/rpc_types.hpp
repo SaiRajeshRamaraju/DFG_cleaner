@@ -18,8 +18,10 @@ constexpr uint32_t DFG_MAGIC = 0xDF610026U;
 constexpr uint8_t DFG_PROTOCOL_VERSION = 1;
 constexpr std::size_t RPC_HEADER_SIZE = 16;
 
-constexpr uint64_t SMALL_CHUNK_SIZE = 16ULL * 1024 * 1024;       // 16 MiB (files <= 1 GiB)
-constexpr uint64_t LARGE_CHUNK_SIZE = 64ULL * 1024 * 1024;       // 64 MiB (files > 1 GiB)
+constexpr uint64_t SMALL_CHUNK_SIZE =
+    16ULL * 1024 * 1024; // 16 MiB (files <= 1 GiB)
+constexpr uint64_t LARGE_CHUNK_SIZE =
+    64ULL * 1024 * 1024; // 64 MiB (files > 1 GiB)
 constexpr uint64_t LARGE_FILE_THRESHOLD = 1024ULL * 1024 * 1024; // 1 GiB
 constexpr uint64_t DEFAULT_CHUNK_SIZE = SMALL_CHUNK_SIZE;
 constexpr uint32_t DEFAULT_MANIFEST_BATCH_SIZE = 4096;
@@ -27,10 +29,12 @@ constexpr uint64_t MAX_CONTROL_PAYLOAD_LEN = 16ULL * 1024 * 1024; // 16 MiB
 constexpr uint64_t MAX_CHUNK_PAYLOAD_LEN = 64ULL * 1024 * 1024;   // 64 MiB
 
 constexpr std::size_t UPLOAD_CHUNK_PREFIX_SIZE =
-    dfg::crypto::SHA512_DIGEST_LEN + sizeof(uint64_t) + sizeof(uint64_t) + sizeof(uint64_t); // 88 bytes
+    dfg::crypto::SHA512_DIGEST_LEN + sizeof(uint64_t) + sizeof(uint64_t) +
+    sizeof(uint64_t); // 88 bytes
 constexpr std::size_t CHUNK_REPLICATION_PREFIX_SIZE =
     dfg::crypto::SHA512_DIGEST_LEN + sizeof(uint64_t) +
-    dfg::crypto::SHA256_DIGEST_LEN + sizeof(uint64_t) + sizeof(uint64_t); // 120 bytes
+    dfg::crypto::SHA256_DIGEST_LEN + sizeof(uint64_t) +
+    sizeof(uint64_t); // 120 bytes
 constexpr std::size_t DOWNLOAD_RESP_PREFIX_SIZE = sizeof(uint64_t);
 
 enum class MsgType : uint8_t {
@@ -184,7 +188,9 @@ struct RegisterManifestPartResponse {
     uint64_t total_chunk_count = 0;
 };
 
-struct FinalizeManifestRequest { Sha512Digest file_hash{}; };
+struct FinalizeManifestRequest {
+    Sha512Digest file_hash{};
+};
 
 struct FinalizeManifestResponse {
     Sha512Digest file_hash{};
@@ -245,7 +251,9 @@ struct ChunkRange {
     uint64_t count = 0;
 };
 
-struct GetUploadStatusRequest { Sha512Digest file_hash{}; };
+struct GetUploadStatusRequest {
+    Sha512Digest file_hash{};
+};
 
 struct UploadStatusResponse {
     Sha512Digest file_hash{};
@@ -257,14 +265,18 @@ struct UploadStatusResponse {
     std::string message;
 };
 
-struct CompleteUploadRequest { Sha512Digest file_hash{}; };
+struct CompleteUploadRequest {
+    Sha512Digest file_hash{};
+};
 
 struct CompleteUploadResponse {
     Sha512Digest file_hash{};
     ContentState state = ContentState::Verifying;
 };
 
-struct GetMetadataRequest { std::string file_name; };
+struct GetMetadataRequest {
+    std::string file_name;
+};
 
 struct ChunkLocationInfo {
     uint64_t chunk_index = 0;
@@ -297,7 +309,9 @@ struct ListFilesResponse {
     std::string next_cursor;
 };
 
-struct DeleteFileRequest { std::string file_name; };
+struct DeleteFileRequest {
+    std::string file_name;
+};
 
 struct DeleteFileResponse {
     std::string file_name;

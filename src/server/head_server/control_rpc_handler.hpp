@@ -32,13 +32,15 @@ struct ControlRpcResult {
 // Does not touch epoll, sockets, or zero-copy transfer code.
 class ControlRpcHandler {
 public:
-    using EnqueueVerifyFn = std::function<bool(const dfg::protocol::Sha512Digest&)>;
+    using EnqueueVerifyFn =
+        std::function<bool(const dfg::protocol::Sha512Digest&)>;
 
     ControlRpcHandler(ControlRpcConfig config,
                       dfg::metadata::IMetadataStore& metadata,
                       EnqueueVerifyFn enqueue_verify);
 
-    [[nodiscard]] uint64_t select_chunk_size(uint64_t file_size_bytes) const noexcept;
+    [[nodiscard]] uint64_t
+    select_chunk_size(uint64_t file_size_bytes) const noexcept;
     [[nodiscard]] ControlRpcResult handle(dfg::protocol::MsgType type,
                                           const std::vector<uint8_t>& payload);
 

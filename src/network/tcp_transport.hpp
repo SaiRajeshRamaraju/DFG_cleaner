@@ -13,13 +13,15 @@
 
 namespace dfg::net {
 
-// Move-only TCP connection owning a Socket with non-blocking and timeout-bounded I/O.
+// Move-only TCP connection owning a Socket with non-blocking and
+// timeout-bounded I/O.
 class TcpStream {
 public:
     TcpStream() noexcept = default;
     explicit TcpStream(Socket socket);
     TcpStream(Socket socket, const sockaddr_in& peer_addr);
-    TcpStream(Socket socket, const sockaddr_storage& peer_addr, socklen_t peer_addr_len);
+    TcpStream(Socket socket, const sockaddr_storage& peer_addr,
+              socklen_t peer_addr_len);
     ~TcpStream() = default;
 
     TcpStream(const TcpStream&) = delete;
@@ -36,8 +38,8 @@ public:
     [[nodiscard]] const Socket& socket() const noexcept { return socket_; }
     [[nodiscard]] Socket take_socket() noexcept;
 
-    // Non-blocking single syscall wrappers: std::nullopt means EAGAIN/EWOULDBLOCK;
-    // recv() returning 0 indicates peer EOF.
+    // Non-blocking single syscall wrappers: std::nullopt means
+    // EAGAIN/EWOULDBLOCK; recv() returning 0 indicates peer EOF.
     std::optional<std::size_t> send(const void* data, std::size_t size);
     std::optional<std::size_t> send(std::span<const std::byte> data) {
         return send(data.data(), data.size());
@@ -51,24 +53,37 @@ public:
         return recv(buffer.data(), buffer.size());
     }
 
-    // Timeout-bounded exact transfers (lack-of-progress timeout in ms; < 0 waits indefinitely).
-    bool send_all(const void* data, std::size_t size, int progress_timeout_ms = 10000);
-    bool send_all(std::span<const std::byte> data, int progress_timeout_ms = 10000) {
+    // Timeout-bounded exact transfers (lack-of-progress timeout in ms; < 0
+    // waits indefinitely).
+    bool send_all(const void* data, std::size_t size,
+                  int progress_timeout_ms = 10000);
+    bool send_all(std::span<const std::byte> data,
+                  int progress_timeout_ms = 10000) {
         return send_all(data.data(), data.size(), progress_timeout_ms);
     }
-    bool recv_exact(void* buffer, std::size_t size, int progress_timeout_ms = 10000);
-    bool recv_exact(std::span<std::byte> buffer, int progress_timeout_ms = 10000) {
+    bool recv_exact(void* buffer, std::size_t size,
+                    int progress_timeout_ms = 10000);
+    bool recv_exact(std::span<std::byte> buffer,
+                    int progress_timeout_ms = 10000) {
         return recv_exact(buffer.data(), buffer.size(), progress_timeout_ms);
     }
 
     void shutdown(int how = SHUT_RDWR);
     void close() noexcept;
 
-    [[nodiscard]] const std::string& peer_ip() const noexcept { return peer_ip_; }
-    [[nodiscard]] std::uint16_t peer_port() const noexcept { return peer_port_; }
+    [[nodiscard]] const std::string& peer_ip() const noexcept {
+        return peer_ip_;
+    }
+    [[nodiscard]] std::uint16_t peer_port() const noexcept {
+        return peer_port_;
+    }
     [[nodiscard]] std::string peer_endpoint() const;
-    [[nodiscard]] const sockaddr_storage& peer_addr() const noexcept { return peer_addr_; }
-    [[nodiscard]] socklen_t peer_addr_len() const noexcept { return peer_addr_len_; }
+    [[nodiscard]] const sockaddr_storage& peer_addr() const noexcept {
+        return peer_addr_;
+    }
+    [[nodiscard]] socklen_t peer_addr_len() const noexcept {
+        return peer_addr_len_;
+    }
     [[nodiscard]] std::optional<sockaddr_in> peer_addr_v4() const noexcept;
 
 private:
@@ -91,12 +106,15 @@ public:
     TcpListener(TcpListener&&) noexcept = default;
     TcpListener& operator=(TcpListener&&) noexcept = default;
 
-    void bind_and_listen(const std::string& host, std::uint16_t port, int backlog = SOMAXCONN);
+    void bind_and_listen(const std::string& host, std::uint16_t port,
+                         int backlog = SOMAXCONN);
     [[nodiscard]] std::optional<TcpStream> accept();
     void stop() noexcept;
 
     [[nodiscard]] int fd() const noexcept { return socket_.fd(); }
-    [[nodiscard]] bool is_listening() const noexcept { return socket_.is_valid(); }
+    [[nodiscard]] bool is_listening() const noexcept {
+        return socket_.is_valid();
+    }
     [[nodiscard]] Socket& socket() noexcept { return socket_; }
     [[nodiscard]] const Socket& socket() const noexcept { return socket_; }
     [[nodiscard]] std::uint16_t local_port() const;
@@ -105,7 +123,8 @@ private:
     Socket socket_;
 };
 
-// Outbound TCP connector supporting non-blocking EINPROGRESS and timeout-bounded connect.
+// Outbound TCP connector supporting non-blocking EINPROGRESS and
+// timeout-bounded connect.
 class TcpConnector {
 public:
     enum class State {
@@ -123,9 +142,8 @@ public:
     TcpConnector(TcpConnector&& other) noexcept;
     TcpConnector& operator=(TcpConnector&& other) noexcept;
 
-    [[nodiscard]] static TcpStream connect(const std::string& host,
-                                           std::uint16_t port,
-                                           int timeout_ms = 5000);
+    [[nodiscard]] static TcpStream
+    connect(const std::string& host, std::uint16_t port, int timeout_ms = 5000);
 
     bool start_connect(const std::string& host, std::uint16_t port);
     [[nodiscard]] std::optional<TcpStream> finish_connect();
@@ -134,8 +152,12 @@ public:
 
     [[nodiscard]] int fd() const noexcept { return socket_.fd(); }
     [[nodiscard]] State state() const noexcept { return state_; }
-    [[nodiscard]] bool is_connecting() const noexcept { return state_ == State::Connecting; }
-    [[nodiscard]] bool is_connected() const noexcept { return state_ == State::Connected; }
+    [[nodiscard]] bool is_connecting() const noexcept {
+        return state_ == State::Connecting;
+    }
+    [[nodiscard]] bool is_connected() const noexcept {
+        return state_ == State::Connected;
+    }
 
 private:
     Socket socket_;

@@ -5,12 +5,10 @@
 
 namespace dfg::protocol {
 
-bool send_frame(dfg::net::TcpStream& stream,
-                MsgType type,
-                const void* payload,
-                std::size_t payload_len,
-                int timeout_ms) {
-    const auto hdr_bytes = encode_header(make_header(type, static_cast<uint64_t>(payload_len)));
+bool send_frame(dfg::net::TcpStream& stream, MsgType type, const void* payload,
+                std::size_t payload_len, int timeout_ms) {
+    const auto hdr_bytes =
+        encode_header(make_header(type, static_cast<uint64_t>(payload_len)));
     if (!stream.send_all(hdr_bytes.data(), hdr_bytes.size(), timeout_ms)) {
         return false;
     }
@@ -20,10 +18,8 @@ bool send_frame(dfg::net::TcpStream& stream,
     return stream.send_all(payload, payload_len, timeout_ms);
 }
 
-bool recv_frame(dfg::net::TcpStream& stream,
-                MessageHeader& header_out,
-                std::vector<uint8_t>& payload_out,
-                uint64_t max_payload_len,
+bool recv_frame(dfg::net::TcpStream& stream, MessageHeader& header_out,
+                std::vector<uint8_t>& payload_out, uint64_t max_payload_len,
                 int timeout_ms) {
     std::array<uint8_t, RPC_HEADER_SIZE> hdr_bytes{};
     if (!stream.recv_exact(hdr_bytes.data(), hdr_bytes.size(), timeout_ms)) {
@@ -38,7 +34,8 @@ bool recv_frame(dfg::net::TcpStream& stream,
     if (header_out.payload_len == 0) {
         return true;
     }
-    return stream.recv_exact(payload_out.data(), payload_out.size(), timeout_ms);
+    return stream.recv_exact(payload_out.data(), payload_out.size(),
+                             timeout_ms);
 }
 
 } // namespace dfg::protocol

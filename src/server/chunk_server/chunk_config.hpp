@@ -12,7 +12,8 @@ struct ChunkAppConfig {
     ChunkServerConfig server;
 };
 
-[[nodiscard]] ChunkAppConfig parse_chunk_config(const dfg::config::JsonValue& root);
+[[nodiscard]] ChunkAppConfig
+parse_chunk_config(const dfg::config::JsonValue& root);
 [[nodiscard]] ChunkAppConfig load_chunk_config(const std::string& path);
 
 } // namespace dfg::cluster_server

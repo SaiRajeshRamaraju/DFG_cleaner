@@ -7,8 +7,9 @@
 namespace dfg::net {
 
 /**
- * Lightweight compatibility wrapper built on top of `TcpListener`/`TcpConnector`.
- *        Prefer using `Socket`, `TcpStream`, `TcpListener`, and `TcpConnector` directly in new code.
+ * Lightweight compatibility wrapper built on top of
+ * `TcpListener`/`TcpConnector`. Prefer using `Socket`, `TcpStream`,
+ * `TcpListener`, and `TcpConnector` directly in new code.
  */
 class socket_io {
 private:

@@ -14,7 +14,8 @@ struct HeadAppConfig {
     std::vector<dfg::metadata::NodeEndpoint> initial_chunk_servers;
 };
 
-[[nodiscard]] HeadAppConfig parse_head_config(const dfg::config::JsonValue& root);
+[[nodiscard]] HeadAppConfig
+parse_head_config(const dfg::config::JsonValue& root);
 [[nodiscard]] HeadAppConfig load_head_config(const std::string& path);
 
 } // namespace dfg::head_server

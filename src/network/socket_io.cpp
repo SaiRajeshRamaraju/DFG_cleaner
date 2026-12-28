@@ -6,8 +6,7 @@
 
 namespace dfg::net {
 
-socket_io::socket_io(const std::string& ip, int port)
-    : ip_(ip), port_(port) {
+socket_io::socket_io(const std::string& ip, int port) : ip_(ip), port_(port) {
     if (port < 0 || port > 65535) {
         throw std::invalid_argument("Invalid TCP port");
     }
@@ -15,7 +14,8 @@ socket_io::socket_io(const std::string& ip, int port)
 
 int socket_io::connect_to() {
     try {
-        TcpStream stream = TcpConnector::connect(ip_, static_cast<uint16_t>(port_));
+        TcpStream stream =
+            TcpConnector::connect(ip_, static_cast<uint16_t>(port_));
         socket_ = stream.take_socket();
         return socket_.fd();
     } catch (const std::system_error& err) {

@@ -11,10 +11,13 @@
 
 namespace dfg::protocol {
 
-[[nodiscard]] MessageHeader make_header(MsgType type, uint64_t payload_len, uint16_t flags = 0) noexcept;
+[[nodiscard]] MessageHeader make_header(MsgType type, uint64_t payload_len,
+                                        uint16_t flags = 0) noexcept;
 [[nodiscard]] bool validate_header(const MessageHeader& hdr) noexcept;
-[[nodiscard]] std::array<uint8_t, RPC_HEADER_SIZE> encode_header(const MessageHeader& hdr) noexcept;
-[[nodiscard]] bool decode_header(const uint8_t* data, std::size_t len, MessageHeader& out) noexcept;
+[[nodiscard]] std::array<uint8_t, RPC_HEADER_SIZE>
+encode_header(const MessageHeader& hdr) noexcept;
+[[nodiscard]] bool decode_header(const uint8_t* data, std::size_t len,
+                                 MessageHeader& out) noexcept;
 
 [[nodiscard]] std::string msg_type_str(MsgType t);
 [[nodiscard]] std::string msg_type_str(uint8_t t);
@@ -35,8 +38,12 @@ public:
         write_bytes(arr.data(), N);
     }
 
-    [[nodiscard]] const std::vector<uint8_t>& buffer() const noexcept { return buf_; }
-    [[nodiscard]] std::vector<uint8_t> take() noexcept { return std::move(buf_); }
+    [[nodiscard]] const std::vector<uint8_t>& buffer() const noexcept {
+        return buf_;
+    }
+    [[nodiscard]] std::vector<uint8_t> take() noexcept {
+        return std::move(buf_);
+    }
 
 private:
     std::vector<uint8_t> buf_;
@@ -60,7 +67,9 @@ public:
         return read_bytes(arr.data(), N);
     }
 
-    [[nodiscard]] std::size_t remaining() const noexcept { return size_ - pos_; }
+    [[nodiscard]] std::size_t remaining() const noexcept {
+        return size_ - pos_;
+    }
     [[nodiscard]] bool at_end() const noexcept { return pos_ == size_; }
 
 private:
@@ -90,21 +99,28 @@ bool decode(const uint8_t* data, std::size_t len, RegisterUploadRequest& out);
 std::vector<uint8_t> encode(const RegisterUploadResponse& p);
 bool decode(const uint8_t* data, std::size_t len, RegisterUploadResponse& out);
 std::vector<uint8_t> encode(const RegisterManifestPartRequest& p);
-bool decode(const uint8_t* data, std::size_t len, RegisterManifestPartRequest& out);
+bool decode(const uint8_t* data, std::size_t len,
+            RegisterManifestPartRequest& out);
 std::vector<uint8_t> encode(const RegisterManifestPartResponse& p);
-bool decode(const uint8_t* data, std::size_t len, RegisterManifestPartResponse& out);
+bool decode(const uint8_t* data, std::size_t len,
+            RegisterManifestPartResponse& out);
 std::vector<uint8_t> encode(const FinalizeManifestRequest& p);
 bool decode(const uint8_t* data, std::size_t len, FinalizeManifestRequest& out);
 std::vector<uint8_t> encode(const FinalizeManifestResponse& p);
-bool decode(const uint8_t* data, std::size_t len, FinalizeManifestResponse& out);
+bool decode(const uint8_t* data, std::size_t len,
+            FinalizeManifestResponse& out);
 
 // Data-plane & query codecs
-std::array<uint8_t, UPLOAD_CHUNK_PREFIX_SIZE> encode_prefix(const UploadChunkPrefix& p) noexcept;
-bool decode_prefix(const uint8_t* data, std::size_t len, UploadChunkPrefix& out) noexcept;
+std::array<uint8_t, UPLOAD_CHUNK_PREFIX_SIZE>
+encode_prefix(const UploadChunkPrefix& p) noexcept;
+bool decode_prefix(const uint8_t* data, std::size_t len,
+                   UploadChunkPrefix& out) noexcept;
 std::vector<uint8_t> encode(const UploadAckResponse& p);
 bool decode(const uint8_t* data, std::size_t len, UploadAckResponse& out);
-std::array<uint8_t, CHUNK_REPLICATION_PREFIX_SIZE> encode_prefix(const ChunkReplicationPrefix& p) noexcept;
-bool decode_prefix(const uint8_t* data, std::size_t len, ChunkReplicationPrefix& out) noexcept;
+std::array<uint8_t, CHUNK_REPLICATION_PREFIX_SIZE>
+encode_prefix(const ChunkReplicationPrefix& p) noexcept;
+bool decode_prefix(const uint8_t* data, std::size_t len,
+                   ChunkReplicationPrefix& out) noexcept;
 std::vector<uint8_t> encode(const ChunkAckPayload& p);
 bool decode(const uint8_t* data, std::size_t len, ChunkAckPayload& out);
 std::vector<uint8_t> encode(const DownloadChunkRequest& p);

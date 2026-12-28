@@ -31,7 +31,8 @@ struct ChunkWriteOutcome {
 };
 
 /**
- * RAII read handle exposing a regular file descriptor for zero-copy `sendfile()`.
+ * RAII read handle exposing a regular file descriptor for zero-copy
+ * `sendfile()`.
  */
 class ChunkReadHandle {
 public:
@@ -57,7 +58,8 @@ private:
 
 /**
  * Streaming write session that writes to temporary storage, computes SHA-256
- *        incrementally, syncs data, and atomically publishes without overwriting.
+ *        incrementally, syncs data, and atomically publishes without
+ * overwriting.
  */
 class IChunkWriteSession {
 public:
@@ -74,59 +76,57 @@ class IChunkStore {
 public:
     virtual ~IChunkStore() = default;
 
-    [[nodiscard]] virtual std::unique_ptr<IChunkWriteSession> begin_write(
-        const Sha512Digest& file_hash,
-        uint64_t chunk_index,
-        const Sha256Digest& expected_sha256,
-        uint64_t expected_size,
-        bool quarantine_corrupt_on_conflict = false) = 0;
+    [[nodiscard]] virtual std::unique_ptr<IChunkWriteSession>
+    begin_write(const Sha512Digest& file_hash, uint64_t chunk_index,
+                const Sha256Digest& expected_sha256, uint64_t expected_size,
+                bool quarantine_corrupt_on_conflict = false) = 0;
 
-    [[nodiscard]] virtual std::optional<ChunkReadHandle> open_read(
-        const Sha512Digest& file_hash,
-        uint64_t chunk_index) const = 0;
+    [[nodiscard]] virtual std::optional<ChunkReadHandle>
+    open_read(const Sha512Digest& file_hash, uint64_t chunk_index) const = 0;
 
-    [[nodiscard]] virtual bool exists(
-        const Sha512Digest& file_hash,
-        uint64_t chunk_index) const = 0;
+    [[nodiscard]] virtual bool exists(const Sha512Digest& file_hash,
+                                      uint64_t chunk_index) const = 0;
 
-    virtual bool remove(const Sha512Digest& file_hash, uint64_t chunk_index) = 0;
+    virtual bool remove(const Sha512Digest& file_hash,
+                        uint64_t chunk_index) = 0;
 };
 
 /**
- * Option-A physical layout: individual immutable files per chunk in a hash-sharded
- *        directory tree: `<base_dir>/<sha512[0..1]>/<sha512>/<chunk_index>.chunk`.
- *        Temp files live under `<base_dir>/.tmp/` on the same filesystem for atomic
- *        no-replace publication (`renameat2(..., RENAME_NOREPLACE)` / `link()` fallback).
- *        During repair writes, a verified replacement may quarantine a corrupted file
- *        into `<base_dir>/.quarantine/` before republishing.
+ * Option-A physical layout: individual immutable files per chunk in a
+ * hash-sharded directory tree:
+ * `<base_dir>/<sha512[0..1]>/<sha512>/<chunk_index>.chunk`. Temp files live
+ * under `<base_dir>/.tmp/` on the same filesystem for atomic no-replace
+ * publication (`renameat2(..., RENAME_NOREPLACE)` / `link()` fallback). During
+ * repair writes, a verified replacement may quarantine a corrupted file into
+ * `<base_dir>/.quarantine/` before republishing.
  */
 class FileChunkStore final : public IChunkStore {
 public:
     explicit FileChunkStore(std::filesystem::path base_dir);
 
-    [[nodiscard]] std::unique_ptr<IChunkWriteSession> begin_write(
-        const Sha512Digest& file_hash,
-        uint64_t chunk_index,
-        const Sha256Digest& expected_sha256,
-        uint64_t expected_size,
-        bool quarantine_corrupt_on_conflict = false) override;
+    [[nodiscard]] std::unique_ptr<IChunkWriteSession>
+    begin_write(const Sha512Digest& file_hash, uint64_t chunk_index,
+                const Sha256Digest& expected_sha256, uint64_t expected_size,
+                bool quarantine_corrupt_on_conflict = false) override;
 
-    [[nodiscard]] std::optional<ChunkReadHandle> open_read(
-        const Sha512Digest& file_hash,
-        uint64_t chunk_index) const override;
+    [[nodiscard]] std::optional<ChunkReadHandle>
+    open_read(const Sha512Digest& file_hash,
+              uint64_t chunk_index) const override;
 
-    [[nodiscard]] bool exists(
-        const Sha512Digest& file_hash,
-        uint64_t chunk_index) const override;
+    [[nodiscard]] bool exists(const Sha512Digest& file_hash,
+                              uint64_t chunk_index) const override;
 
     bool remove(const Sha512Digest& file_hash, uint64_t chunk_index) override;
 
-    [[nodiscard]] std::filesystem::path chunk_path(
-        const Sha512Digest& file_hash,
-        uint64_t chunk_index) const;
+    [[nodiscard]] std::filesystem::path
+    chunk_path(const Sha512Digest& file_hash, uint64_t chunk_index) const;
 
-    [[nodiscard]] const std::filesystem::path& base_dir() const noexcept { return base_dir_; }
-    [[nodiscard]] const std::filesystem::path& quarantine_dir() const noexcept { return quarantine_dir_; }
+    [[nodiscard]] const std::filesystem::path& base_dir() const noexcept {
+        return base_dir_;
+    }
+    [[nodiscard]] const std::filesystem::path& quarantine_dir() const noexcept {
+        return quarantine_dir_;
+    }
 
 private:
     std::filesystem::path base_dir_;

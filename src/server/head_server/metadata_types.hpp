@@ -28,18 +28,22 @@ using dfg::protocol::Sha256Digest;
 using dfg::protocol::Sha512Digest;
 using dfg::protocol::UploadStatusResponse;
 
-// Hook for synchronizing metadata transitions across head servers in the cluster.
+// Hook for synchronizing metadata transitions across head servers in the
+// cluster.
 //
-// TODO(redis): Implement RedisClusterSync using Redis Pub/Sub or Redis Streams so every
-// head server stays synchronized on chunk-server membership, filename reservations,
-// manifest finalization, replica acceptances, verification leases, and committed state.
-// Also add a bounded in-memory metadata outage backlog (never buffering raw chunk bytes)
-// that drains into Redis after connectivity recovers (File_upload.md Section 10).
+// TODO(redis): Implement RedisClusterSync using Redis Pub/Sub or Redis Streams
+// so every head server stays synchronized on chunk-server membership, filename
+// reservations, manifest finalization, replica acceptances, verification
+// leases, and committed state. Also add a bounded in-memory metadata outage
+// backlog (never buffering raw chunk bytes) that drains into Redis after
+// connectivity recovers (File_upload.md Section 10).
 class IMetadataSync {
 public:
     virtual ~IMetadataSync() = default;
-    virtual void on_content_state_changed(const Sha512Digest& file_hash, ContentState new_state) = 0;
-    virtual void on_chunk_accepted(const Sha512Digest& file_hash, uint64_t chunk_index) = 0;
+    virtual void on_content_state_changed(const Sha512Digest& file_hash,
+                                          ContentState new_state) = 0;
+    virtual void on_chunk_accepted(const Sha512Digest& file_hash,
+                                   uint64_t chunk_index) = 0;
     virtual void on_node_registered(const NodeEndpoint& node) = 0;
 };
 
@@ -50,8 +54,9 @@ public:
     void on_node_registered(const NodeEndpoint&) override {}
 };
 
-// TODO(redis): Implement RedisMetadataStore : public IMetadataStore backed by Redis
-// (hiredis/redis++ with atomic Lua scripts / WATCH-MULTI-EXEC transactions).
+// TODO(redis): Implement RedisMetadataStore : public IMetadataStore backed by
+// Redis (hiredis/redis++ with atomic Lua scripts / WATCH-MULTI-EXEC
+// transactions).
 
 struct RegisterUploadResult {
     bool ok = false;
@@ -132,46 +137,53 @@ struct DeleteFileResult {
 
 // Thread-safe control-plane metadata contract.
 // Implementations perform short atomic transitions only; callers must never
-// hold transactions open across network streaming or whole-file SHA-512 hashing.
+// hold transactions open across network streaming or whole-file SHA-512
+// hashing.
 class IMetadataStore {
 public:
     virtual ~IMetadataStore() = default;
 
     [[nodiscard]] virtual bool is_available() const noexcept = 0;
     virtual void register_chunk_server(const NodeEndpoint& node) = 0;
-    [[nodiscard]] virtual std::vector<NodeEndpoint> list_chunk_servers() const = 0;
-    [[nodiscard]] virtual RegisterUploadResult register_upload(
-        const RegisterUploadRequest& req, const std::string& head_server_id) = 0;
-    [[nodiscard]] virtual ManifestPartResult register_manifest_part(
-        const RegisterManifestPartRequest& req) = 0;
-    [[nodiscard]] virtual FinalizeManifestResult finalize_manifest(
-        const Sha512Digest& file_hash) = 0;
-    [[nodiscard]] virtual ChunkTransferPlan get_chunk_transfer_plan(
-        const Sha512Digest& file_hash, uint64_t chunk_index, std::size_t required_replicas) = 0;
-    [[nodiscard]] virtual RecordReplicaResult record_replica_accepted(
-        const Sha512Digest& file_hash, uint64_t chunk_index,
-        const std::string& node_id, std::size_t required_replicas) = 0;
-    [[nodiscard]] virtual std::optional<UploadStatusResponse> get_upload_status(
-        const Sha512Digest& file_hash) const = 0;
-    [[nodiscard]] virtual BeginVerificationResult begin_verification(
-        const Sha512Digest& file_hash, const std::string& owner_head_id,
-        std::chrono::seconds lease_duration) = 0;
-    [[nodiscard]] virtual std::optional<VerificationPlan> get_verification_plan(
-        const Sha512Digest& file_hash) const = 0;
-    virtual bool commit_verified_content(
-        const Sha512Digest& file_hash, const std::string& owner_head_id) = 0;
-    virtual bool mark_verification_failed(
-        const Sha512Digest& file_hash, const std::string& owner_head_id,
-        const std::string& reason) = 0;
-    [[nodiscard]] virtual std::optional<MetadataResponse> get_file_metadata(
-        const std::string& file_name) const = 0;
-    [[nodiscard]] virtual ListFilesResponse list_committed_files(
-        uint32_t limit, const std::string& cursor) const = 0;
-    [[nodiscard]] virtual DeleteFileResult delete_filename(
-        const std::string& file_name) = 0;
+    [[nodiscard]] virtual std::vector<NodeEndpoint>
+    list_chunk_servers() const = 0;
+    [[nodiscard]] virtual RegisterUploadResult
+    register_upload(const RegisterUploadRequest& req,
+                    const std::string& head_server_id) = 0;
+    [[nodiscard]] virtual ManifestPartResult
+    register_manifest_part(const RegisterManifestPartRequest& req) = 0;
+    [[nodiscard]] virtual FinalizeManifestResult
+    finalize_manifest(const Sha512Digest& file_hash) = 0;
+    [[nodiscard]] virtual ChunkTransferPlan
+    get_chunk_transfer_plan(const Sha512Digest& file_hash, uint64_t chunk_index,
+                            std::size_t required_replicas) = 0;
+    [[nodiscard]] virtual RecordReplicaResult
+    record_replica_accepted(const Sha512Digest& file_hash, uint64_t chunk_index,
+                            const std::string& node_id,
+                            std::size_t required_replicas) = 0;
+    [[nodiscard]] virtual std::optional<UploadStatusResponse>
+    get_upload_status(const Sha512Digest& file_hash) const = 0;
+    [[nodiscard]] virtual BeginVerificationResult
+    begin_verification(const Sha512Digest& file_hash,
+                       const std::string& owner_head_id,
+                       std::chrono::seconds lease_duration) = 0;
+    [[nodiscard]] virtual std::optional<VerificationPlan>
+    get_verification_plan(const Sha512Digest& file_hash) const = 0;
+    virtual bool commit_verified_content(const Sha512Digest& file_hash,
+                                         const std::string& owner_head_id) = 0;
+    virtual bool mark_verification_failed(const Sha512Digest& file_hash,
+                                          const std::string& owner_head_id,
+                                          const std::string& reason) = 0;
+    [[nodiscard]] virtual std::optional<MetadataResponse>
+    get_file_metadata(const std::string& file_name) const = 0;
+    [[nodiscard]] virtual ListFilesResponse
+    list_committed_files(uint32_t limit, const std::string& cursor) const = 0;
+    [[nodiscard]] virtual DeleteFileResult
+    delete_filename(const std::string& file_name) = 0;
 };
 
 // Validates and normalizes a global namespace filename.
-[[nodiscard]] std::optional<std::string> normalize_filename(std::string_view raw_name);
+[[nodiscard]] std::optional<std::string>
+normalize_filename(std::string_view raw_name);
 
 } // namespace dfg::metadata

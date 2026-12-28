@@ -7,8 +7,9 @@
 
 namespace dfg::head_server {
 
-// Performs ordered whole-file SHA-512 verification outside any metadata transaction,
-// retrying across alternate verified replicas before committing or marking failed.
+// Performs ordered whole-file SHA-512 verification outside any metadata
+// transaction, retrying across alternate verified replicas before committing or
+// marking failed.
 void verify_uploaded_file(const dfg::protocol::Sha512Digest& file_hash,
                           const std::string& head_id,
                           dfg::metadata::IMetadataStore& metadata,

@@ -16,49 +16,60 @@ using namespace dfg::protocol;
 
 constexpr std::size_t kReadScratchSize = 65536;
 
-bool fetch_and_verify_chunk(const dfg::metadata::VerificationChunkPlan& chunk_plan,
-                            const Sha512Digest& file_hash,
-                            std::size_t preferred_replica_offset,
-                            dfg::crypto::IncrementalHasher& file_sha512,
-                            uint64_t& bytes_added_out,
-                            int timeout_ms,
-                            std::string& error_out) {
+bool fetch_and_verify_chunk(
+    const dfg::metadata::VerificationChunkPlan& chunk_plan,
+    const Sha512Digest& file_hash, std::size_t preferred_replica_offset,
+    dfg::crypto::IncrementalHasher& file_sha512, uint64_t& bytes_added_out,
+    int timeout_ms, std::string& error_out) {
     bytes_added_out = 0;
     if (chunk_plan.replicas.empty()) {
-        error_out = "no accepted replicas for chunk " + std::to_string(chunk_plan.chunk_index);
+        error_out = "no accepted replicas for chunk " +
+                    std::to_string(chunk_plan.chunk_index);
         return false;
     }
 
     const std::size_t num_replicas = chunk_plan.replicas.size();
     for (std::size_t r = 0; r < num_replicas; ++r) {
-        const auto& replica = chunk_plan.replicas[(preferred_replica_offset + r) % num_replicas];
+        const auto& replica =
+            chunk_plan.replicas[(preferred_replica_offset + r) % num_replicas];
         try {
-            dfg::net::TcpStream conn = dfg::net::TcpConnector::connect(replica.host, replica.port, 5000);
+            dfg::net::TcpStream conn = dfg::net::TcpConnector::connect(
+                replica.host, replica.port, 5000);
             if (!send_frame(conn, MsgType::DOWNLOAD_CHUNK,
-                            encode(DownloadChunkRequest{file_hash, chunk_plan.chunk_index}), timeout_ms)) {
+                            encode(DownloadChunkRequest{
+                                file_hash, chunk_plan.chunk_index}),
+                            timeout_ms)) {
                 continue;
             }
             std::array<uint8_t, RPC_HEADER_SIZE> hdr_bytes{};
-            if (!conn.recv_exact(hdr_bytes.data(), hdr_bytes.size(), timeout_ms)) continue;
+            if (!conn.recv_exact(hdr_bytes.data(), hdr_bytes.size(),
+                                 timeout_ms))
+                continue;
             MessageHeader hdr{};
             if (!decode_header(hdr_bytes.data(), hdr_bytes.size(), hdr) ||
                 !validate_header(hdr) ||
                 static_cast<MsgType>(hdr.msg_type) != MsgType::DOWNLOAD_RESP ||
-                hdr.payload_len != DOWNLOAD_RESP_PREFIX_SIZE + chunk_plan.expected_size) {
+                hdr.payload_len !=
+                    DOWNLOAD_RESP_PREFIX_SIZE + chunk_plan.expected_size) {
                 continue;
             }
             std::array<uint8_t, DOWNLOAD_RESP_PREFIX_SIZE> len_buf{};
-            if (!conn.recv_exact(len_buf.data(), len_buf.size(), timeout_ms)) continue;
+            if (!conn.recv_exact(len_buf.data(), len_buf.size(), timeout_ms))
+                continue;
             ByteReader len_r(len_buf.data(), len_buf.size());
             uint64_t chunk_len = 0;
-            if (!len_r.read_u64(chunk_len) || chunk_len != chunk_plan.expected_size) continue;
+            if (!len_r.read_u64(chunk_len) ||
+                chunk_len != chunk_plan.expected_size)
+                continue;
 
-            dfg::crypto::IncrementalHasher chunk_sha256(dfg::crypto::HashAlgorithm::Sha256);
+            dfg::crypto::IncrementalHasher chunk_sha256(
+                dfg::crypto::HashAlgorithm::Sha256);
             uint8_t buf[kReadScratchSize];
             uint64_t remaining = chunk_len;
             bool ok = true;
             while (remaining > 0) {
-                const std::size_t want = static_cast<std::size_t>(std::min<uint64_t>(remaining, sizeof(buf)));
+                const std::size_t want = static_cast<std::size_t>(
+                    std::min<uint64_t>(remaining, sizeof(buf)));
                 if (!conn.recv_exact(buf, want, timeout_ms)) {
                     ok = false;
                     break;
@@ -68,13 +79,16 @@ bool fetch_and_verify_chunk(const dfg::metadata::VerificationChunkPlan& chunk_pl
                 remaining -= want;
             }
             if (!ok) {
-                error_out = "stream interrupted while verifying chunk " + std::to_string(chunk_plan.chunk_index);
+                error_out = "stream interrupted while verifying chunk " +
+                            std::to_string(chunk_plan.chunk_index);
                 return false;
             }
             const auto digest = chunk_sha256.finalize();
             if (digest.size() != chunk_plan.expected_sha256.size() ||
-                std::memcmp(digest.data(), chunk_plan.expected_sha256.data(), digest.size()) != 0) {
-                error_out = "chunk SHA-256 mismatch during whole-file verification at index " +
+                std::memcmp(digest.data(), chunk_plan.expected_sha256.data(),
+                            digest.size()) != 0) {
+                error_out = "chunk SHA-256 mismatch during whole-file "
+                            "verification at index " +
                             std::to_string(chunk_plan.chunk_index);
                 return false;
             }
@@ -86,7 +100,8 @@ bool fetch_and_verify_chunk(const dfg::metadata::VerificationChunkPlan& chunk_pl
     }
 
     if (error_out.empty()) {
-        error_out = "failed to fetch chunk " + std::to_string(chunk_plan.chunk_index);
+        error_out =
+            "failed to fetch chunk " + std::to_string(chunk_plan.chunk_index);
     }
     return false;
 }
@@ -99,7 +114,8 @@ void verify_uploaded_file(const Sha512Digest& file_hash,
                           int io_timeout_ms) {
     const auto plan_opt = metadata.get_verification_plan(file_hash);
     if (!plan_opt.has_value()) {
-        metadata.mark_verification_failed(file_hash, head_id, "verification plan missing");
+        metadata.mark_verification_failed(file_hash, head_id,
+                                          "verification plan missing");
         return;
     }
     const auto& plan = *plan_opt;
@@ -108,21 +124,25 @@ void verify_uploaded_file(const Sha512Digest& file_hash,
     bool verified = false;
     constexpr int kMaxVerifyAttempts = 2;
 
-    for (int attempt = 0; attempt < kMaxVerifyAttempts && !verified; ++attempt) {
-        dfg::crypto::IncrementalHasher file_sha512(dfg::crypto::HashAlgorithm::Sha512);
+    for (int attempt = 0; attempt < kMaxVerifyAttempts && !verified;
+         ++attempt) {
+        dfg::crypto::IncrementalHasher file_sha512(
+            dfg::crypto::HashAlgorithm::Sha512);
         uint64_t total_bytes = 0;
         bool ok = true;
 
         for (const auto& chunk : plan.chunks) {
             uint64_t chunk_bytes = 0;
-            if (!fetch_and_verify_chunk(chunk, file_hash, static_cast<std::size_t>(attempt),
-                                        file_sha512, chunk_bytes, io_timeout_ms, last_error)) {
+            if (!fetch_and_verify_chunk(
+                    chunk, file_hash, static_cast<std::size_t>(attempt),
+                    file_sha512, chunk_bytes, io_timeout_ms, last_error)) {
                 ok = false;
                 break;
             }
             total_bytes += chunk_bytes;
         }
-        if (!ok) continue;
+        if (!ok)
+            continue;
 
         if (total_bytes != plan.file_size_bytes) {
             last_error = "reconstructed file size mismatch";
@@ -130,7 +150,8 @@ void verify_uploaded_file(const Sha512Digest& file_hash,
         }
         const auto digest = file_sha512.finalize();
         if (digest.size() != file_hash.size() ||
-            std::memcmp(digest.data(), file_hash.data(), file_hash.size()) != 0) {
+            std::memcmp(digest.data(), file_hash.data(), file_hash.size()) !=
+                0) {
             last_error = "whole-file SHA-512 mismatch";
             break;
         }

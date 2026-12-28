@@ -9,23 +9,27 @@ namespace {
 
 const EVP_MD* resolve_md(HashAlgorithm algorithm) {
     switch (algorithm) {
-        case HashAlgorithm::Sha256:
-            return EVP_sha256();
-        case HashAlgorithm::Sha512:
-            return EVP_sha512();
+    case HashAlgorithm::Sha256:
+        return EVP_sha256();
+    case HashAlgorithm::Sha512:
+        return EVP_sha512();
     }
     throw std::invalid_argument("Unsupported hash algorithm");
 }
 
 int hex_nibble(char c) noexcept {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
-    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F')
+        return 10 + (c - 'A');
     return -1;
 }
 
 template <std::size_t N>
-std::array<uint8_t, N> compute_fixed_digest(HashAlgorithm algo, const void* data, std::size_t len) {
+std::array<uint8_t, N> compute_fixed_digest(HashAlgorithm algo,
+                                            const void* data, std::size_t len) {
     IncrementalHasher hasher(algo);
     if (len > 0) {
         hasher.update(data, len);
@@ -80,11 +84,14 @@ struct IncrementalHasher::Impl {
 };
 
 IncrementalHasher::IncrementalHasher(HashAlgorithm algorithm)
-    : algorithm_(algorithm), impl_(std::make_unique<Impl>(algorithm)) {}
+    : algorithm_(algorithm), impl_(std::make_unique<Impl>(algorithm)) {
+}
 
 IncrementalHasher::~IncrementalHasher() = default;
-IncrementalHasher::IncrementalHasher(IncrementalHasher&& other) noexcept = default;
-IncrementalHasher& IncrementalHasher::operator=(IncrementalHasher&& other) noexcept = default;
+IncrementalHasher::IncrementalHasher(IncrementalHasher&& other) noexcept =
+    default;
+IncrementalHasher&
+IncrementalHasher::operator=(IncrementalHasher&& other) noexcept = default;
 
 void IncrementalHasher::update(const void* data, std::size_t len) {
     if (len == 0) {
@@ -122,7 +129,8 @@ void IncrementalHasher::reset() {
 }
 
 Sha256Digest sha256(const void* data, std::size_t len) {
-    return compute_fixed_digest<SHA256_DIGEST_LEN>(HashAlgorithm::Sha256, data, len);
+    return compute_fixed_digest<SHA256_DIGEST_LEN>(HashAlgorithm::Sha256, data,
+                                                   len);
 }
 
 Sha256Digest sha256(const std::vector<uint8_t>& data) {
@@ -130,7 +138,8 @@ Sha256Digest sha256(const std::vector<uint8_t>& data) {
 }
 
 Sha512Digest sha512(const void* data, std::size_t len) {
-    return compute_fixed_digest<SHA512_DIGEST_LEN>(HashAlgorithm::Sha512, data, len);
+    return compute_fixed_digest<SHA512_DIGEST_LEN>(HashAlgorithm::Sha512, data,
+                                                   len);
 }
 
 Sha512Digest sha512(const std::vector<uint8_t>& data) {

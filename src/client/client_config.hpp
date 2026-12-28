@@ -18,6 +18,15 @@ enum class ClientAction {
     Delete,
 };
 
+struct ClientDefaults {
+    std::string host;
+    uint16_t port = 0;
+    int io_timeout_ms = 30000;
+    int verify_timeout_ms = 60000;
+    std::size_t pool_size = 0;
+    uint32_t limit = 40;
+};
+
 struct ClientConfig {
     std::string host;
     uint16_t port = 0;
@@ -43,7 +52,8 @@ struct ClientConfig {
     dfg::crypto::Sha512Digest status_hash{};
 };
 
-[[nodiscard]] ClientConfig parse_client_config(const dfg::config::JsonValue& root);
-[[nodiscard]] ClientConfig load_client_config(const std::string& path);
+[[nodiscard]] ClientDefaults
+parse_client_defaults(const dfg::config::JsonValue& root);
+[[nodiscard]] ClientDefaults load_client_defaults(const std::string& path);
 
 } // namespace dfg::client
