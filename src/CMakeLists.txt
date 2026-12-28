@@ -17,6 +17,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(DFG_BUILD_HEAD_SERVER "Build the control-plane dfg-head-server executable" ON)
 option(DFG_BUILD_CHUNK_SERVER "Build the data-plane dfg-chunk-server executable" ON)
 option(DFG_BUILD_CLIENT "Build the dfg-client executable" ON)
+option(DFG_BUILD_TESTS "Build integration tests (requires head, chunk, and client)" ON)
 
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
@@ -72,6 +73,7 @@ if(DFG_BUILD_HEAD_SERVER)
     target_compile_options(dfg_control_plane PRIVATE -Wall -Wextra)
 
     add_executable(dfg-head-server
+        server/head_server/head_config.cpp
         server/head_server/main.cpp
     )
     target_link_libraries(dfg-head-server PRIVATE dfg_control_plane dfg_config Threads::Threads)
@@ -81,6 +83,7 @@ endif()
 # Data plane: chunk server (does NOT link dfg_metadata or dfg_control_plane).
 if(DFG_BUILD_CHUNK_SERVER)
     add_library(dfg_storage STATIC
+        server/chunk_server/chunk_store_fs.cpp
         server/chunk_server/chunk_store.cpp
     )
     target_include_directories(dfg_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -96,6 +99,7 @@ if(DFG_BUILD_CHUNK_SERVER)
     target_compile_options(dfg_data_plane PRIVATE -Wall -Wextra)
 
     add_executable(dfg-chunk-server
+        server/chunk_server/chunk_config.cpp
         server/chunk_server/main.cpp
     )
     target_link_libraries(dfg-chunk-server PRIVATE dfg_data_plane dfg_config Threads::Threads)
@@ -114,8 +118,71 @@ if(DFG_BUILD_CLIENT)
     target_compile_options(dfg_client_lib PRIVATE -Wall -Wextra)
 
     add_executable(dfg-client
+        client/client_config.cpp
         client/main.cpp
     )
     target_link_libraries(dfg-client PRIVATE dfg_client_lib dfg_config)
     target_compile_options(dfg-client PRIVATE -Wall -Wextra)
+endif()
+
+# Tests (data-plane chunk repair test runs whenever chunk server is built).
+if(DFG_BUILD_TESTS AND DFG_BUILD_CHUNK_SERVER)
+    enable_testing()
+
+    add_executable(chunk_repair_test
+        tests/chunk_repair_test.cpp
+    )
+    target_link_libraries(chunk_repair_test PRIVATE dfg_data_plane dfg_storage dfg_net dfg_crypto Threads::Threads)
+    target_compile_options(chunk_repair_test PRIVATE -Wall -Wextra)
+    add_test(NAME chunk_repair_test COMMAND chunk_repair_test)
+
+    add_executable(chunk_repair_edge_test
+        tests/chunk_repair_edge_test.cpp
+    )
+    target_link_libraries(chunk_repair_edge_test PRIVATE dfg_data_plane dfg_storage dfg_net dfg_crypto Threads::Threads)
+    target_compile_options(chunk_repair_edge_test PRIVATE -Wall -Wextra)
+    add_test(NAME chunk_repair_edge_test COMMAND chunk_repair_edge_test)
+endif()
+
+# Integration tests (enabled when all plane binaries and client are built).
+if(DFG_BUILD_TESTS AND DFG_BUILD_HEAD_SERVER AND DFG_BUILD_CHUNK_SERVER AND DFG_BUILD_CLIENT)
+    enable_testing()
+
+    add_executable(download_disconnect_test
+        tests/download_disconnect_test.cpp
+    )
+    target_link_libraries(download_disconnect_test PRIVATE dfg_client_lib dfg_net dfg_crypto Threads::Threads)
+    target_compile_definitions(download_disconnect_test PRIVATE
+        DFG_HEAD_SERVER_BIN="$<TARGET_FILE:dfg-head-server>"
+        DFG_CHUNK_SERVER_BIN="$<TARGET_FILE:dfg-chunk-server>"
+    )
+    target_compile_options(download_disconnect_test PRIVATE -Wall -Wextra)
+    add_dependencies(download_disconnect_test dfg-head-server dfg-chunk-server)
+
+    add_test(NAME download_disconnect_test COMMAND download_disconnect_test)
+
+    add_executable(head_repair_e2e_test
+        tests/head_repair_e2e_test.cpp
+    )
+    target_link_libraries(head_repair_e2e_test PRIVATE dfg_client_lib dfg_net dfg_crypto Threads::Threads)
+    target_compile_definitions(head_repair_e2e_test PRIVATE
+        DFG_HEAD_SERVER_BIN="$<TARGET_FILE:dfg-head-server>"
+        DFG_CHUNK_SERVER_BIN="$<TARGET_FILE:dfg-chunk-server>"
+    )
+    target_compile_options(head_repair_e2e_test PRIVATE -Wall -Wextra)
+    add_dependencies(head_repair_e2e_test dfg-head-server dfg-chunk-server)
+    add_test(NAME head_repair_e2e_test COMMAND head_repair_e2e_test)
+
+    add_executable(config_test
+        tests/config_test.cpp
+        server/head_server/head_config.cpp
+        server/chunk_server/chunk_config.cpp
+        client/client_config.cpp
+    )
+    target_link_libraries(config_test PRIVATE dfg_config dfg_net dfg_crypto)
+    target_compile_definitions(config_test PRIVATE
+        DFG_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../config"
+    )
+    target_compile_options(config_test PRIVATE -Wall -Wextra)
+    add_test(NAME config_test COMMAND config_test)
 endif()

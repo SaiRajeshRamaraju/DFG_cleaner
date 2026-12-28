@@ -169,7 +169,9 @@ bool handle_repair_chunk(dfg::net::TcpStream& stream,
             return send_chunk_error(stream, ErrorCode::SizeMismatch, "source chunk length mismatch", timeout_ms);
         }
 
-        auto writer = store.begin_write(req.file_hash, req.chunk_index, req.expected_sha256, req.expected_size);
+        auto writer = store.begin_write(
+            req.file_hash, req.chunk_index, req.expected_sha256, req.expected_size,
+            /*quarantine_corrupt_on_conflict=*/true);
         if (!writer) {
             return send_chunk_error(stream, ErrorCode::StorageError, "failed to create temp file for repair", timeout_ms);
         }

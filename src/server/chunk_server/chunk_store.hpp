@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -77,7 +78,8 @@ public:
         const Sha512Digest& file_hash,
         uint64_t chunk_index,
         const Sha256Digest& expected_sha256,
-        uint64_t expected_size) = 0;
+        uint64_t expected_size,
+        bool quarantine_corrupt_on_conflict = false) = 0;
 
     [[nodiscard]] virtual std::optional<ChunkReadHandle> open_read(
         const Sha512Digest& file_hash,
@@ -95,6 +97,8 @@ public:
  *        directory tree: `<base_dir>/<sha512[0..1]>/<sha512>/<chunk_index>.chunk`.
  *        Temp files live under `<base_dir>/.tmp/` on the same filesystem for atomic
  *        no-replace publication (`renameat2(..., RENAME_NOREPLACE)` / `link()` fallback).
+ *        During repair writes, a verified replacement may quarantine a corrupted file
+ *        into `<base_dir>/.quarantine/` before republishing.
  */
 class FileChunkStore final : public IChunkStore {
 public:
@@ -104,7 +108,8 @@ public:
         const Sha512Digest& file_hash,
         uint64_t chunk_index,
         const Sha256Digest& expected_sha256,
-        uint64_t expected_size) override;
+        uint64_t expected_size,
+        bool quarantine_corrupt_on_conflict = false) override;
 
     [[nodiscard]] std::optional<ChunkReadHandle> open_read(
         const Sha512Digest& file_hash,
@@ -121,10 +126,13 @@ public:
         uint64_t chunk_index) const;
 
     [[nodiscard]] const std::filesystem::path& base_dir() const noexcept { return base_dir_; }
+    [[nodiscard]] const std::filesystem::path& quarantine_dir() const noexcept { return quarantine_dir_; }
 
 private:
     std::filesystem::path base_dir_;
     std::filesystem::path tmp_dir_;
+    std::filesystem::path quarantine_dir_;
+    std::mutex repair_mutex_;
 };
 
 } // namespace dfg::storage

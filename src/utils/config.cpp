@@ -90,6 +90,15 @@ int cfg_required_int(const JsonValue& obj, std::string_view key) {
     return cfg_int(obj, key, 0);
 }
 
+uint16_t cfg_port(const JsonValue& obj, std::string_view key, bool allow_zero) {
+    const int port_int = cfg_required_int(obj, key);
+    const int min_port = allow_zero ? 0 : 1;
+    if (port_int < min_port || port_int > 65535) {
+        throw std::invalid_argument("invalid port: " + std::to_string(port_int));
+    }
+    return static_cast<uint16_t>(port_int);
+}
+
 bool cfg_bool(const JsonValue& obj, std::string_view key, bool fallback) {
     const JsonValue* v = obj.find(key);
     if (!v || v->is_null()) return fallback;

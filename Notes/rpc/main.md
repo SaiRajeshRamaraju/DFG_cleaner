@@ -17,7 +17,9 @@ Source of truth: [rpc.hpp](../../src/network/rpc.hpp) / [rpc.cpp](../../src/netw
 | `8` | `8` | `payload_len` | Number of payload bytes following this header |
 
 Default limits:
-- `DEFAULT_CHUNK_SIZE`: `16 MiB` (`16,777,216` bytes)
+- `SMALL_CHUNK_SIZE`: `16 MiB` (`16,777,216` bytes, files `<= 1 GiB`)
+- `LARGE_CHUNK_SIZE`: `64 MiB` (`67,108,864` bytes, files `> 1 GiB`)
+- `LARGE_FILE_THRESHOLD`: `1 GiB` (`1,073,741,824` bytes)
 - `DEFAULT_MANIFEST_BATCH_SIZE`: `4,096` SHA-256 digests (`128 KiB` raw)
 - `MAX_CONTROL_PAYLOAD_LEN`: `16 MiB`
 - `MAX_CHUNK_PAYLOAD_LEN`: `64 MiB`
@@ -30,6 +32,8 @@ Default limits:
 | --- | --- | --- | --- | --- |
 | **`PING`** | `0x00` | Any → Either | None (`payload_len = 0`) | Instant liveness check to verify node availability. |
 | **`PONG`** | `0x01` | Either → Caller | None (`payload_len = 0`) | Immediate acknowledgment of `PING`. |
+| **`GET_SERVER_CONFIG`** | `0x02` | Client → Head Server | `file_size_bytes` (`u64` optional size hint) | Queries server-owned upload parameters before single-pass file hashing. |
+| **`SERVER_CONFIG_RESP`** | `0x03` | Head Server → Client | `chunk_size_bytes` (`u64`) + `max_manifest_batch_size` (`u32`) + `max_parallel_connections` (`u32`) + `max_chunk_size_bytes` (`u64`) | Returns server-selected chunk size (`16 MiB` for `<= 1 GiB`, `64 MiB` for `> 1 GiB`, or explicit override) and limits. |
 | **`REGISTER_UPLOAD`** | `0x10` | Client → Head Server | `file_name` (string) + `file_size_bytes` (`u64`) + `file_hash` (64B SHA-512) + `chunk_count` (`u64`) + `chunk_size_bytes` (`u64`) + `file_hash_algo` (`u8`) + `chunk_hash_algo` (`u8`) | Reserves filename globally, elects a single active uploader per SHA-512, or attaches a dedup/waiting alias. |
 | **`REGISTER_UPLOAD_ACK`** | `0x11` | Head Server → Client | `outcome` (`u8`: `RegisterOutcome`) + `state` (`u8`: `ContentState`) + `file_hash` (64B) + `assigned_head_id` (string) + `chunk_size_bytes` (`u64`) + `chunk_count` (`u64`) | Confirms registration, resume, committed dedup link, or waiting alias state. |
 | **`GET_METADATA`** | `0x12` | Client → Head Server | `file_name` (string) | Requests chunk map and replica endpoints for a **committed** file. |
@@ -69,7 +73,7 @@ Default limits:
 
 | Prefix | Category |
 | --- | --- |
-| `0x0_` | Node liveness commands |
+| `0x0_` | Node liveness and server config discovery |
 | `0x1_` | Control-plane metadata, upload coordination, and node registration |
 | `0x2_` | Chunk transfer, replication, repair, and physical deletion |
 | `0x3_` | File lifecycle (filename alias deletion) |

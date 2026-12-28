@@ -1,0 +1,37 @@
+#pragma once
+
+#include "../../utils/sha256.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+namespace dfg::storage {
+
+using dfg::crypto::Sha256Digest;
+
+bool write_all_fd(int fd, const void* data, std::size_t len) noexcept;
+
+bool fsync_directory(const std::filesystem::path& dir_path) noexcept;
+
+bool compute_file_sha256(const std::filesystem::path& path,
+                         Sha256Digest& digest_out,
+                         uint64_t& size_out) noexcept;
+
+bool publish_no_replace(const std::filesystem::path& tmp_path,
+                        const std::filesystem::path& dst_path,
+                        bool& already_exists_out,
+                        int& errno_out) noexcept;
+
+// Moves a corrupted published chunk into quarantine_dir without deleting it.
+// Returns true with existed_out=false if src_path disappeared concurrently (ENOENT).
+bool quarantine_chunk_file(const std::filesystem::path& src_path,
+                           const std::filesystem::path& quarantine_dir,
+                           const std::string& file_hash_hex,
+                           uint64_t chunk_index,
+                           std::filesystem::path& quarantined_path_out,
+                           bool& existed_out,
+                           std::string& error_out) noexcept;
+
+} // namespace dfg::storage

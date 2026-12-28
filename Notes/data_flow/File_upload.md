@@ -127,7 +127,7 @@ Actual download streaming remains out of scope. Any head server can resolve a fi
 
 | Parameter | Current choice |
 |---|---|
-| Default/fixed chunk size | **16 MiB** = 16,777,216 bytes |
+| Default chunk size (server-owned tiers) | **16 MiB** (`<= 1 GiB`) / **64 MiB** (`> 1 GiB`), immutable per file once registered |
 | Whole-file digest | **SHA-512** (64 bytes) |
 | Individual chunk digest | **SHA-256** (32 bytes) |
 | Chunk order | Zero-based `chunk_index`; independent of upload arrival/completion order |
@@ -649,6 +649,8 @@ This section documents the concrete implementation in `src/`.
 | `dfg_control_plane` | Control plane lib | `src/server/head_server/head_server.{hpp,cpp}` | `HeadServer` non-blocking `epoll` loop, bounded `splice()`/`tee()` forwarding pool, bounded async SHA-512 verification pool |
 | `dfg_client_lib` | Shared client lib | `src/client/connection.{hpp,cpp}` | `DfgClient` end-to-end upload pool, download verifier, listing, status, deletion |
 
+Executable targets are split per plane and gated by CMake `option()` flags (`DFG_BUILD_HEAD_SERVER`, `DFG_BUILD_CHUNK_SERVER`, `DFG_BUILD_CLIENT`, all `ON` by default): `dfg-head-server` (`src/server/head_server/main.cpp`), `dfg-chunk-server` (`src/server/chunk_server/main.cpp`), and `dfg-client` (`src/client/main.cpp`). Shared startup/signal/logging helpers live in `src/server/include/server_lifecycle.hpp`. See `agent.md` for architecture rules.
+
 ### 17.2 Binary RPC wire envelope (`src/network/rpc.hpp`)
 
 All multi-byte integers are encoded in **big-endian (network byte order)**.
@@ -669,6 +671,7 @@ Key opcode assignments:
 | Opcode | Name | Direction | Purpose |
 |---|---|---|---|
 | `0x00` / `0x01` | `PING` / `PONG` | Any | Liveness check |
+| `0x02` / `0x03` | `GET_SERVER_CONFIG` / `SERVER_CONFIG_RESP` | Client ↔ Head | Fetch server-owned chunk size (`16 MiB <= 1 GiB`, `64 MiB > 1 GiB`), manifest batch size, and parallel connection cap before single-pass hashing |
 | `0x10` / `0x11` | `REGISTER_UPLOAD` / `REGISTER_UPLOAD_ACK` | Client ↔ Head | Reserve filename, elect single uploader per SHA-512, or attach dedup/waiting alias |
 | `0x12` / `0x13` | `GET_METADATA` / `METADATA_RESP` | Client ↔ Head | Lookup committed file chunks and replica endpoints |
 | `0x14` / `0x15` | `REGISTER_MANIFEST_PART` / `REGISTER_MANIFEST_PART_ACK` | Client ↔ Head | Out-of-order, idempotent SHA-256 manifest batches |

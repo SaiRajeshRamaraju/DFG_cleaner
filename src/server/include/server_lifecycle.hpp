@@ -4,6 +4,7 @@
 #include <csignal>
 #include <cstdint>
 #include <iostream>
+#include <signal.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -32,8 +33,21 @@ inline void handle_termination_signal(int) noexcept {
 
 inline void install_signal_handlers() noexcept {
     g_stop_requested = 0;
-    std::signal(SIGINT, handle_termination_signal);
-    std::signal(SIGTERM, handle_termination_signal);
+
+    // Ignore SIGPIPE so zero-copy sendfile() and splice() to disconnected peers
+    // return EPIPE instead of killing the server process (exit 141).
+    struct sigaction ignore_action{};
+    ignore_action.sa_handler = SIG_IGN;
+    sigemptyset(&ignore_action.sa_mask);
+    ignore_action.sa_flags = 0;
+    ::sigaction(SIGPIPE, &ignore_action, nullptr);
+
+    struct sigaction term_action{};
+    term_action.sa_handler = handle_termination_signal;
+    sigemptyset(&term_action.sa_mask);
+    term_action.sa_flags = 0;
+    ::sigaction(SIGINT, &term_action, nullptr);
+    ::sigaction(SIGTERM, &term_action, nullptr);
 }
 
 inline void log_info(std::string_view component, std::string_view message) {

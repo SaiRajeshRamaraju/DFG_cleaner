@@ -21,6 +21,7 @@ namespace dfg::config {
 [[nodiscard]] uint32_t cfg_u32(const JsonValue& obj, std::string_view key, uint32_t fallback);
 [[nodiscard]] int cfg_int(const JsonValue& obj, std::string_view key, int fallback);
 [[nodiscard]] int cfg_required_int(const JsonValue& obj, std::string_view key);
+[[nodiscard]] uint16_t cfg_port(const JsonValue& obj, std::string_view key, bool allow_zero = false);
 [[nodiscard]] bool cfg_bool(const JsonValue& obj, std::string_view key, bool fallback);
 [[nodiscard]] const JsonValue* cfg_array(const JsonValue& obj, std::string_view key);
 [[nodiscard]] const JsonValue* cfg_object(const JsonValue& obj, std::string_view key);
