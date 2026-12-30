@@ -1,9 +1,11 @@
 #include "head_config.hpp"
 
+#include "../../network/rpc_types.hpp"
 #include "../../network/socket.hpp"
 #include "../../utils/config.hpp"
 
 #include <chrono>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -27,7 +29,7 @@ parse_initial_chunk_servers(const dfg::config::JsonValue& root) {
         if (entry.is_object()) {
             node_id = dfg::config::cfg_string(entry, "node_id", "");
             host = dfg::config::cfg_required_string(entry, "host");
-            port = dfg::config::cfg_port(entry, "port", /*allow_zero=*/true);
+            port = dfg::config::cfg_port(entry, "port", /*allow_zero=*/false);
         } else if (entry.is_string()) {
             const std::string& raw = entry.as_string();
             const auto eq = raw.find('=');
@@ -35,7 +37,7 @@ parse_initial_chunk_servers(const dfg::config::JsonValue& root) {
             const std::string ep =
                 (eq == std::string::npos) ? raw : raw.substr(eq + 1);
             const auto parsed = dfg::net::parse_host_port(ep);
-            if (!parsed.has_value()) {
+            if (!parsed.has_value() || parsed->second == 0) {
                 throw std::invalid_argument("invalid chunk_servers entry: " +
                                             raw);
             }
@@ -81,6 +83,11 @@ HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
 
     cfg.max_chunk_size = dfg::config::cfg_u64(
         root, "max_chunk_size", dfg::protocol::MAX_CHUNK_PAYLOAD_LEN);
+    if (cfg.max_chunk_size == 0 ||
+        cfg.max_chunk_size > std::numeric_limits<uint64_t>::max() -
+                                 dfg::protocol::CHUNK_REPLICATION_PREFIX_SIZE) {
+        throw std::invalid_argument("max_chunk_size out of valid range");
+    }
     cfg.chunk_size_bytes = dfg::config::cfg_u64(root, "chunk_size_override", 0);
     if (cfg.chunk_size_bytes > cfg.max_chunk_size) {
         throw std::invalid_argument(
@@ -90,13 +97,26 @@ HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
         root, "small_chunk_size", dfg::protocol::SMALL_CHUNK_SIZE);
     cfg.large_chunk_size = dfg::config::cfg_u64(
         root, "large_chunk_size", dfg::protocol::LARGE_CHUNK_SIZE);
+    if (cfg.small_chunk_size == 0 || cfg.large_chunk_size == 0 ||
+        cfg.small_chunk_size > cfg.max_chunk_size ||
+        cfg.large_chunk_size > cfg.max_chunk_size) {
+        throw std::invalid_argument(
+            "small_chunk_size/large_chunk_size must be in 1..max_chunk_size");
+    }
     cfg.large_file_threshold = dfg::config::cfg_u64(
         root, "large_file_threshold", dfg::protocol::LARGE_FILE_THRESHOLD);
     cfg.manifest_batch_size =
         dfg::config::cfg_u32(root, "manifest_batch_size",
                              dfg::protocol::DEFAULT_MANIFEST_BATCH_SIZE);
+    if (cfg.manifest_batch_size == 0) {
+        throw std::invalid_argument("manifest_batch_size must be positive");
+    }
     cfg.max_parallel_connections =
         dfg::config::cfg_u32(root, "max_parallel_connections", 4);
+    if (cfg.max_parallel_connections == 0) {
+        throw std::invalid_argument(
+            "max_parallel_connections must be positive");
+    }
     cfg.upload_workers = static_cast<std::size_t>(
         dfg::config::cfg_u64(root, "upload_workers", 4));
     cfg.verify_workers = static_cast<std::size_t>(
@@ -105,9 +125,21 @@ HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
         dfg::config::cfg_u64(root, "max_upload_queue", 64));
     cfg.max_verify_queue = static_cast<std::size_t>(
         dfg::config::cfg_u64(root, "max_verify_queue", 64));
+    if (cfg.upload_workers == 0 || cfg.verify_workers == 0 ||
+        cfg.max_upload_queue == 0 || cfg.max_verify_queue == 0) {
+        throw std::invalid_argument(
+            "worker counts and queue limits must be positive");
+    }
     cfg.io_timeout_ms = dfg::config::cfg_int(root, "io_timeout_ms", 30000);
-    cfg.verification_lease = std::chrono::seconds(
-        dfg::config::cfg_u64(root, "verification_lease_sec", 300));
+    if (cfg.io_timeout_ms <= 0) {
+        throw std::invalid_argument("io_timeout_ms must be positive");
+    }
+    const uint64_t lease_sec =
+        dfg::config::cfg_u64(root, "verification_lease_sec", 300);
+    if (lease_sec == 0) {
+        throw std::invalid_argument("verification_lease_sec must be positive");
+    }
+    cfg.verification_lease = std::chrono::seconds(lease_sec);
 
     return app_cfg;
 }

@@ -1,5 +1,7 @@
 #include "in_memory_metadata_store.hpp"
 
+#include "../../network/rpc_codec.hpp"
+
 #include <algorithm>
 #include <cctype>
 
@@ -7,7 +9,15 @@ namespace dfg::metadata {
 namespace {
 
 constexpr std::size_t MAX_FILENAME_LEN = 512;
-constexpr uint64_t MAX_CHUNKS_PER_FILE = 1ULL << 20;
+// Kept aligned with MAX_METADATA_CHUNKS in rpc_codec_data.cpp so registered
+// files remain representable in METADATA_RESP.
+constexpr uint64_t MAX_CHUNKS_PER_FILE = 262144;
+
+bool is_inactive_or_gc_state(ContentState s) noexcept {
+    return s == ContentState::VerificationFailed ||
+           s == ContentState::Expired || s == ContentState::GcEligible ||
+           s == ContentState::Deleting || s == ContentState::Deleted;
+}
 
 std::string hash_key(const Sha512Digest& h) {
     return dfg::crypto::digest_to_hex(h);
@@ -137,6 +147,13 @@ InMemoryMetadataStore::register_upload(const RegisterUploadRequest& req,
                         "SHA-512",
                         {}};
             }
+            if (rec.file_size_bytes != req.file_size_bytes) {
+                return {false,
+                        false,
+                        ErrorCode::InvalidMetadata,
+                        "file size conflicts with existing registration",
+                        {}};
+            }
             result.ok = true;
             result.response = {RegisterOutcome::Resumed,
                                rec.state,
@@ -150,12 +167,13 @@ InMemoryMetadataStore::register_upload(const RegisterUploadRequest& req,
         if (auto content_it = contents_.find(key);
             content_it != contents_.end()) {
             ContentRecord& rec = content_it->second;
-            if (rec.state == ContentState::Deleting ||
-                rec.state == ContentState::Deleted) {
+            if (is_inactive_or_gc_state(rec.state)) {
                 return {false,
                         true,
                         ErrorCode::Conflict,
-                        "content is currently being deleted; retry later",
+                        "content is unavailable (state=" +
+                            dfg::protocol::content_state_str(rec.state) +
+                            "); retry later",
                         {}};
             }
             if (rec.file_size_bytes != req.file_size_bytes) {
@@ -225,6 +243,13 @@ ManifestPartResult InMemoryMetadataStore::register_manifest_part(
             false, ErrorCode::NotFound, "content record not registered", {}};
 
     ContentRecord& rec = it->second;
+    if (is_inactive_or_gc_state(rec.state)) {
+        return {false,
+                ErrorCode::Conflict,
+                "content is not accepting manifest updates (state=" +
+                    dfg::protocol::content_state_str(rec.state) + ")",
+                {}};
+    }
     if (req.start_chunk_index > rec.chunk_count ||
         req.chunk_hashes.size() > rec.chunk_count - req.start_chunk_index) {
         return {false,
@@ -290,6 +315,13 @@ InMemoryMetadataStore::finalize_manifest(const Sha512Digest& file_hash) {
                     "content record not registered",
                     {}};
         ContentRecord& rec = it->second;
+        if (is_inactive_or_gc_state(rec.state)) {
+            return {false,
+                    ErrorCode::Conflict,
+                    "content is not accepting manifest finalization (state=" +
+                        dfg::protocol::content_state_str(rec.state) + ")",
+                    {}};
+        }
         if (!rec.manifest_sealed) {
             if (rec.manifest_present_count != rec.chunk_count) {
                 return {false,
@@ -328,11 +360,28 @@ RecordReplicaResult InMemoryMetadataStore::record_replica_accepted(
             return {false, false, 0, ErrorCode::NotFound,
                     "content record not found"};
         ContentRecord& rec = it->second;
+        if (is_inactive_or_gc_state(rec.state)) {
+            return {false, false, 0, ErrorCode::Conflict,
+                    "content is not accepting chunk updates (state=" +
+                        dfg::protocol::content_state_str(rec.state) + ")"};
+        }
         if (!rec.manifest_sealed || chunk_index >= rec.chunk_count) {
             return {false, false, 0, ErrorCode::InvalidMetadata,
                     "invalid chunk acceptance target"};
         }
         ChunkRecord& chunk = rec.chunks[static_cast<std::size_t>(chunk_index)];
+        if (rec.state == ContentState::Verifying ||
+            rec.state == ContentState::Committed) {
+            if (chunk.accepted) {
+                return {true,
+                        true,
+                        static_cast<uint32_t>(chunk.accepted_replicas.size()),
+                        ErrorCode::Ok,
+                        {}};
+            }
+            return {false, false, 0, ErrorCode::Conflict,
+                    "content is no longer accepting chunk uploads"};
+        }
         chunk.accepted_replicas.insert(node_id);
         if (rec.state == ContentState::ReadyForUpload)
             rec.state = ContentState::Uploading;
@@ -378,6 +427,13 @@ InMemoryMetadataStore::begin_verification(const Sha512Digest& file_hash,
         if (rec.state == ContentState::VerificationFailed)
             return {BeginVerificationStatus::VerificationFailed, rec.state,
                     rec.failure_reason};
+        if (rec.state == ContentState::GcEligible ||
+            rec.state == ContentState::Expired ||
+            rec.state == ContentState::Deleting ||
+            rec.state == ContentState::Deleted || rec.aliases.empty()) {
+            return {BeginVerificationStatus::NotReady, rec.state,
+                    "content is no longer eligible for verification"};
+        }
         const auto now = std::chrono::steady_clock::now();
         if (rec.state == ContentState::Verifying &&
             now < rec.verification_lease_until) {
@@ -406,6 +462,7 @@ bool InMemoryMetadataStore::commit_verified_content(
     const Sha512Digest& file_hash, const std::string& owner_head_id) {
     const std::string key = hash_key(file_hash);
     bool committed = false;
+    ContentState new_state = ContentState::Committed;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = contents_.find(key);
@@ -415,7 +472,9 @@ bool InMemoryMetadataStore::commit_verified_content(
         if (rec.state != ContentState::Verifying ||
             rec.verification_owner != owner_head_id)
             return false;
-        rec.state = ContentState::Committed;
+        rec.state = rec.aliases.empty() ? ContentState::GcEligible
+                                        : ContentState::Committed;
+        new_state = rec.state;
         rec.verification_owner.clear();
         rec.verification_lease_until = {};
         rec.failure_reason.clear();
@@ -423,16 +482,16 @@ bool InMemoryMetadataStore::commit_verified_content(
     }
     if (committed) {
         // TODO(redis): Atomically flip content state to COMMITTED in Redis.
-        sync_->on_content_state_changed(file_hash, ContentState::Committed);
+        sync_->on_content_state_changed(file_hash, new_state);
     }
     return committed;
 }
 
-bool InMemoryMetadataStore::mark_verification_failed(
-    const Sha512Digest& file_hash, const std::string& owner_head_id,
-    const std::string& reason) {
+bool InMemoryMetadataStore::abort_verification(
+    const Sha512Digest& file_hash, const std::string& owner_head_id) {
     const std::string key = hash_key(file_hash);
-    bool failed = false;
+    bool reverted = false;
+    ContentState new_state = ContentState::Uploading;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = contents_.find(key);
@@ -442,15 +501,47 @@ bool InMemoryMetadataStore::mark_verification_failed(
         if (rec.state != ContentState::Verifying ||
             rec.verification_owner != owner_head_id)
             return false;
-        rec.state = ContentState::VerificationFailed;
+        if (rec.aliases.empty()) {
+            rec.state = ContentState::GcEligible;
+        } else {
+            rec.state = (rec.chunk_count == 0) ? ContentState::ReadyForUpload
+                                               : ContentState::Uploading;
+        }
+        new_state = rec.state;
+        rec.verification_owner.clear();
+        rec.verification_lease_until = {};
+        reverted = true;
+    }
+    if (reverted)
+        sync_->on_content_state_changed(file_hash, new_state);
+    return reverted;
+}
+
+bool InMemoryMetadataStore::mark_verification_failed(
+    const Sha512Digest& file_hash, const std::string& owner_head_id,
+    const std::string& reason) {
+    const std::string key = hash_key(file_hash);
+    bool failed = false;
+    ContentState new_state = ContentState::VerificationFailed;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = contents_.find(key);
+        if (it == contents_.end())
+            return false;
+        ContentRecord& rec = it->second;
+        if (rec.state != ContentState::Verifying ||
+            rec.verification_owner != owner_head_id)
+            return false;
+        rec.state = rec.aliases.empty() ? ContentState::GcEligible
+                                        : ContentState::VerificationFailed;
+        new_state = rec.state;
         rec.verification_owner.clear();
         rec.verification_lease_until = {};
         rec.failure_reason = reason;
         failed = true;
     }
     if (failed)
-        sync_->on_content_state_changed(file_hash,
-                                        ContentState::VerificationFailed);
+        sync_->on_content_state_changed(file_hash, new_state);
     return failed;
 }
 

@@ -58,7 +58,7 @@ ControlRpcHandler::handle(MsgType type, const std::vector<uint8_t>& payload) {
     case MsgType::REGISTER_NODE: {
         RegisterNodeRequest req;
         if (!decode(payload.data(), payload.size(), req) ||
-            req.node_id.empty() || req.port == 0) {
+            req.node_id.empty() || req.host.empty() || req.port == 0) {
             return make_error(MsgType::ERROR_RESP, ErrorCode::InvalidMetadata,
                               "invalid REGISTER_NODE request");
         }
@@ -154,6 +154,7 @@ ControlRpcHandler::handle(MsgType type, const std::vector<uint8_t>& payload) {
         if (begin_res.status ==
                 dfg::metadata::BeginVerificationStatus::Started &&
             (!enqueue_verify_ || !enqueue_verify_(req.file_hash))) {
+            (void)metadata_.abort_verification(req.file_hash, config_.head_id);
             return make_error(MsgType::SERVER_BUSY, ErrorCode::ServerBusy,
                               "verification queue full");
         }

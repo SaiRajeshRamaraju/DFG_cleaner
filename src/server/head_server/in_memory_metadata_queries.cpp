@@ -1,5 +1,7 @@
 #include "in_memory_metadata_store.hpp"
 
+#include "../../network/rpc_codec.hpp"
+
 #include <algorithm>
 #include <map>
 
@@ -96,6 +98,22 @@ InMemoryMetadataStore::get_chunk_transfer_plan(const Sha512Digest& file_hash,
                 {}};
 
     const ContentRecord& rec = it->second;
+    if (rec.state == ContentState::VerificationFailed ||
+        rec.state == ContentState::Expired ||
+        rec.state == ContentState::GcEligible ||
+        rec.state == ContentState::Deleting ||
+        rec.state == ContentState::Deleted) {
+        return {false,
+                false,
+                ErrorCode::Conflict,
+                "content is not accepting uploads (state=" +
+                    dfg::protocol::content_state_str(rec.state) + ")",
+                0,
+                0,
+                {},
+                {},
+                {}};
+    }
     if (!rec.manifest_sealed) {
         return {false,
                 false,

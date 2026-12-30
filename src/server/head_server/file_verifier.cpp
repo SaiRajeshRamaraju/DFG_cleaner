@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace dfg::head_server {
@@ -28,13 +29,22 @@ bool fetch_and_verify_chunk(
         return false;
     }
 
+    if (chunk_plan.expected_size >
+        std::numeric_limits<uint64_t>::max() - DOWNLOAD_RESP_PREFIX_SIZE) {
+        error_out = "expected chunk size overflows frame length at index " +
+                    std::to_string(chunk_plan.chunk_index);
+        return false;
+    }
+
     const std::size_t num_replicas = chunk_plan.replicas.size();
+    const int connect_timeout_ms =
+        (timeout_ms > 0) ? std::min(timeout_ms, 5000) : 5000;
     for (std::size_t r = 0; r < num_replicas; ++r) {
         const auto& replica =
             chunk_plan.replicas[(preferred_replica_offset + r) % num_replicas];
         try {
             dfg::net::TcpStream conn = dfg::net::TcpConnector::connect(
-                replica.host, replica.port, 5000);
+                replica.host, replica.port, connect_timeout_ms);
             if (!send_frame(conn, MsgType::DOWNLOAD_CHUNK,
                             encode(DownloadChunkRequest{
                                 file_hash, chunk_plan.chunk_index}),
@@ -64,6 +74,8 @@ bool fetch_and_verify_chunk(
 
             dfg::crypto::IncrementalHasher chunk_sha256(
                 dfg::crypto::HashAlgorithm::Sha256);
+            dfg::crypto::IncrementalHasher candidate_sha512 =
+                file_sha512.clone();
             uint8_t buf[kReadScratchSize];
             uint64_t remaining = chunk_len;
             bool ok = true;
@@ -75,13 +87,13 @@ bool fetch_and_verify_chunk(
                     break;
                 }
                 chunk_sha256.update(buf, want);
-                file_sha512.update(buf, want);
+                candidate_sha512.update(buf, want);
                 remaining -= want;
             }
             if (!ok) {
                 error_out = "stream interrupted while verifying chunk " +
                             std::to_string(chunk_plan.chunk_index);
-                return false;
+                continue;
             }
             const auto digest = chunk_sha256.finalize();
             if (digest.size() != chunk_plan.expected_sha256.size() ||
@@ -90,8 +102,9 @@ bool fetch_and_verify_chunk(
                 error_out = "chunk SHA-256 mismatch during whole-file "
                             "verification at index " +
                             std::to_string(chunk_plan.chunk_index);
-                return false;
+                continue;
             }
+            file_sha512 = std::move(candidate_sha512);
             bytes_added_out = chunk_len;
             return true;
         } catch (const std::exception& e) {

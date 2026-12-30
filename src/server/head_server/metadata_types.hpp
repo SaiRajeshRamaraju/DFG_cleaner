@@ -171,6 +171,8 @@ public:
     get_verification_plan(const Sha512Digest& file_hash) const = 0;
     virtual bool commit_verified_content(const Sha512Digest& file_hash,
                                          const std::string& owner_head_id) = 0;
+    virtual bool abort_verification(const Sha512Digest& file_hash,
+                                    const std::string& owner_head_id) = 0;
     virtual bool mark_verification_failed(const Sha512Digest& file_hash,
                                           const std::string& owner_head_id,
                                           const std::string& reason) = 0;

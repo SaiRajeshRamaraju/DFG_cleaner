@@ -48,6 +48,8 @@ public:
     get_verification_plan(const Sha512Digest& file_hash) const override;
     bool commit_verified_content(const Sha512Digest& file_hash,
                                  const std::string& owner_head_id) override;
+    bool abort_verification(const Sha512Digest& file_hash,
+                            const std::string& owner_head_id) override;
     bool mark_verification_failed(const Sha512Digest& file_hash,
                                   const std::string& owner_head_id,
                                   const std::string& reason) override;

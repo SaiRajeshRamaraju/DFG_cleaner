@@ -77,7 +77,7 @@ private:
     void handle_writable(int fd);
     void drain_returned_streams();
     void close_session(int fd);
-    void update_epoll_events(int fd, bool want_write);
+    void update_epoll_events(int fd, bool want_write, bool close_after = false);
     void queue_response(ClientSession& session, dfg::protocol::MsgType type,
                         const std::vector<uint8_t>& payload,
                         bool close_after = false);

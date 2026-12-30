@@ -39,8 +39,10 @@ bool try_repair_replica(const NodeEndpoint& target, const NodeEndpoint& source,
                         const Sha256Digest& expected_sha256,
                         uint64_t expected_size, int timeout_ms) {
     try {
-        dfg::net::TcpStream conn =
-            dfg::net::TcpConnector::connect(target.host, target.port, 5000);
+        const int connect_timeout_ms =
+            (timeout_ms > 0) ? std::min(timeout_ms, 5000) : 5000;
+        dfg::net::TcpStream conn = dfg::net::TcpConnector::connect(
+            target.host, target.port, connect_timeout_ms);
         RepairChunkRequest req{file_hash,     chunk_index, expected_sha256,
                                expected_size, source.host, source.port};
         if (!send_frame(conn, MsgType::REPAIR_CHUNK, encode(req), timeout_ms))
@@ -92,6 +94,7 @@ forward_chunk_upload(UploadTask task, dfg::metadata::IMetadataStore& metadata,
         NodeEndpoint node;
         dfg::net::TcpStream stream;
         bool verified = false;
+        bool permanent_error = false;
     };
 
     const ChunkReplicationPrefix rep_prefix{
@@ -109,12 +112,14 @@ forward_chunk_upload(UploadTask task, dfg::metadata::IMetadataStore& metadata,
     dst_fds.reserve(plan.target_replicas.size());
     dst_map.reserve(plan.target_replicas.size());
 
+    const int connect_timeout_ms =
+        (io_timeout_ms > 0) ? std::min(io_timeout_ms, 5000) : 5000;
     for (std::size_t i = 0; i < plan.target_replicas.size(); ++i) {
         ReplicaConn rc;
         rc.node = plan.target_replicas[i];
         try {
-            rc.stream = dfg::net::TcpConnector::connect(rc.node.host,
-                                                        rc.node.port, 5000);
+            rc.stream = dfg::net::TcpConnector::connect(
+                rc.node.host, rc.node.port, connect_timeout_ms);
             if (rc.stream.send_all(rep_hdr_bytes.data(), rep_hdr_bytes.size(),
                                    io_timeout_ms) &&
                 rc.stream.send_all(rep_prefix_bytes.data(),
@@ -152,6 +157,14 @@ forward_chunk_upload(UploadTask task, dfg::metadata::IMetadataStore& metadata,
                         MAX_CONTROL_PAYLOAD_LEN, io_timeout_ms))
             continue;
         const auto ack_type = static_cast<MsgType>(ack_hdr.msg_type);
+        if (ack_type == MsgType::ERROR_RESP) {
+            ErrorPayload err;
+            if (decode(ack_payload.data(), ack_payload.size(), err) &&
+                err.code == ErrorCode::StorageError) {
+                rc.permanent_error = true;
+            }
+            continue;
+        }
         if (ack_type != MsgType::CHUNK_ACCEPTED &&
             ack_type != MsgType::CHUNK_ALREADY_PRESENT)
             continue;
@@ -167,14 +180,19 @@ forward_chunk_upload(UploadTask task, dfg::metadata::IMetadataStore& metadata,
     }
 
     if (!verified_sources.empty()) {
-        const NodeEndpoint& source = verified_sources.front();
         for (auto& rc : replicas) {
-            if (rc.verified)
+            if (rc.verified || rc.permanent_error)
                 continue;
-            if (try_repair_replica(rc.node, source, prefix.file_hash,
-                                   prefix.order_id, plan.expected_sha256,
-                                   plan.expected_size, io_timeout_ms)) {
-                rc.verified = true;
+            for (const auto& source : verified_sources) {
+                if (source.node_id == rc.node.node_id)
+                    continue;
+                if (try_repair_replica(rc.node, source, prefix.file_hash,
+                                       prefix.order_id, plan.expected_sha256,
+                                       plan.expected_size, io_timeout_ms)) {
+                    rc.verified = true;
+                    verified_sources.push_back(rc.node);
+                    break;
+                }
             }
         }
     }

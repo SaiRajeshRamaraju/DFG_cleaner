@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <limits>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
@@ -119,12 +120,12 @@ void HeadServer::stop() noexcept {
     signal_eventfd(wakeup_fd_);
     upload_cv_.notify_all();
     verify_cv_.notify_all();
-    listener_.stop();
 }
 
 void HeadServer::wait() {
     if (event_thread_.joinable())
         event_thread_.join();
+    listener_.stop();
     for (auto& w : upload_workers_)
         if (w.joinable())
             w.join();
@@ -250,9 +251,10 @@ void HeadServer::close_session(int fd) {
     sessions_.erase(fd);
 }
 
-void HeadServer::update_epoll_events(int fd, bool want_write) {
+void HeadServer::update_epoll_events(int fd, bool want_write,
+                                     bool close_after) {
     epoll_event ev{};
-    ev.events = static_cast<uint32_t>(EPOLLIN) |
+    ev.events = (close_after ? 0U : static_cast<uint32_t>(EPOLLIN)) |
                 (want_write ? static_cast<uint32_t>(EPOLLOUT) : 0U);
     ev.data.fd = fd;
     ::epoll_ctl(epoll_fd_, EPOLL_CTL_MOD, fd, &ev);
@@ -261,6 +263,15 @@ void HeadServer::update_epoll_events(int fd, bool want_write) {
 void HeadServer::queue_response(ClientSession& session, MsgType type,
                                 const std::vector<uint8_t>& payload,
                                 bool close_after) {
+    constexpr std::size_t kMaxWriteBuf =
+        MAX_CONTROL_PAYLOAD_LEN + RPC_HEADER_SIZE;
+    if (!close_after &&
+        session.write_buf.size() + RPC_HEADER_SIZE + payload.size() >
+            kMaxWriteBuf) {
+        session.close_after_write = true;
+        update_epoll_events(session.stream.fd(), true, true);
+        return;
+    }
     const auto hdr =
         encode_header(make_header(type, static_cast<uint64_t>(payload.size())));
     session.write_buf.insert(session.write_buf.end(), hdr.begin(), hdr.end());
@@ -269,7 +280,7 @@ void HeadServer::queue_response(ClientSession& session, MsgType type,
                                  payload.end());
     if (close_after)
         session.close_after_write = true;
-    update_epoll_events(session.stream.fd(), true);
+    update_epoll_events(session.stream.fd(), true, session.close_after_write);
 }
 
 void HeadServer::queue_error(ClientSession& session, MsgType err_type,
@@ -316,6 +327,8 @@ void HeadServer::handle_readable(int fd) {
         return;
     ClientSession& session = it->second;
     while (true) {
+        if (session.close_after_write)
+            return;
         std::size_t want = 0;
         if (session.read_buf.size() < RPC_HEADER_SIZE) {
             want = RPC_HEADER_SIZE - session.read_buf.size();
@@ -324,6 +337,7 @@ void HeadServer::handle_readable(int fd) {
             if (!decode_header(session.read_buf.data(), session.read_buf.size(),
                                hdr) ||
                 !validate_header(hdr)) {
+                session.read_buf.clear();
                 queue_error(session, MsgType::ERROR_RESP,
                             ErrorCode::InvalidFrame, "invalid RPC header",
                             true);
@@ -332,11 +346,16 @@ void HeadServer::handle_readable(int fd) {
             }
             const bool is_upload =
                 (static_cast<MsgType>(hdr.msg_type) == MsgType::UPLOAD_CHUNK);
+            const uint64_t max_upload_len =
+                (config_.max_chunk_size > std::numeric_limits<uint64_t>::max() -
+                                              UPLOAD_CHUNK_PREFIX_SIZE)
+                    ? std::numeric_limits<uint64_t>::max()
+                    : (UPLOAD_CHUNK_PREFIX_SIZE + config_.max_chunk_size);
             const uint64_t max_len =
-                is_upload ? (UPLOAD_CHUNK_PREFIX_SIZE + config_.max_chunk_size)
-                          : MAX_CONTROL_PAYLOAD_LEN;
+                is_upload ? max_upload_len : MAX_CONTROL_PAYLOAD_LEN;
             if ((is_upload && hdr.payload_len < UPLOAD_CHUNK_PREFIX_SIZE) ||
                 hdr.payload_len > max_len) {
+                session.read_buf.clear();
                 queue_error(session, MsgType::ERROR_RESP,
                             is_upload ? ErrorCode::SizeMismatch
                                       : ErrorCode::InvalidFrame,
@@ -414,9 +433,11 @@ bool HeadServer::process_session_buffer(int fd, ClientSession& session) {
                         "metadata store unavailable", true);
             return true;
         }
-        if (hdr.payload_len != UPLOAD_CHUNK_PREFIX_SIZE + prefix.chunk_size ||
-            prefix.chunk_size > config_.max_chunk_size ||
-            prefix.chunk_size > prefix.file_size) {
+        if (prefix.chunk_size > config_.max_chunk_size ||
+            prefix.chunk_size > prefix.file_size ||
+            prefix.chunk_size > std::numeric_limits<uint64_t>::max() -
+                                    UPLOAD_CHUNK_PREFIX_SIZE ||
+            hdr.payload_len != UPLOAD_CHUNK_PREFIX_SIZE + prefix.chunk_size) {
             queue_error(session, MsgType::ERROR_RESP, ErrorCode::SizeMismatch,
                         "declared chunk/file size mismatch", true);
             return true;
@@ -438,25 +459,24 @@ bool HeadServer::process_session_buffer(int fd, ClientSession& session) {
                         true);
             return true;
         }
-        ::epoll_ctl(epoll_fd_, EPOLL_CTL_DEL, fd, nullptr);
-        UploadTask task{std::move(session.stream), prefix, std::move(plan)};
-        sessions_.erase(fd);
         bool enqueued = false;
         {
             std::lock_guard<std::mutex> lock(upload_mutex_);
             if (upload_queue_.size() < config_.max_upload_queue) {
-                upload_queue_.push_back(std::move(task));
+                ::epoll_ctl(epoll_fd_, EPOLL_CTL_DEL, fd, nullptr);
+                upload_queue_.push_back(UploadTask{std::move(session.stream),
+                                                   prefix, std::move(plan)});
+                sessions_.erase(fd);
                 enqueued = true;
             }
         }
-        if (enqueued)
+        if (enqueued) {
             upload_cv_.notify_one();
-        else
-            send_frame(task.stream, MsgType::SERVER_BUSY,
-                       encode(ErrorPayload{ErrorCode::ServerBusy,
-                                           "head server upload queue full"}),
-                       1000);
-        return false;
+            return false;
+        }
+        queue_error(session, MsgType::SERVER_BUSY, ErrorCode::ServerBusy,
+                    "head server upload queue full", true);
+        return true;
     }
 
     const std::size_t need =
