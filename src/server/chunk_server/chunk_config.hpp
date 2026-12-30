@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../utils/json.hpp"
-#include "chunk_server.hpp"
+#include "utils/config/json.hpp"
+#include "server/chunk_server/chunk_server.hpp"
 
 #include <string>
 

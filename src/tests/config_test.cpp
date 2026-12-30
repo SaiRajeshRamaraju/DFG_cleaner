@@ -1,10 +1,10 @@
-#include "client/client_cli.hpp"
-#include "client/client_config.hpp"
+#include "client/cli/client_cli.hpp"
+#include "client/cli/client_config.hpp"
 #include "server/chunk_server/chunk_config.hpp"
 #include "server/head_server/head_config.hpp"
 #include "server/include/server_lifecycle.hpp"
-#include "utils/config.hpp"
-#include "utils/json.hpp"
+#include "utils/config/config.hpp"
+#include "utils/config/json.hpp"
 #include "utils/version.hpp"
 
 #include <chrono>

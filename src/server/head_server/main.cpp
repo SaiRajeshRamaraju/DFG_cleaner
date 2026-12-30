@@ -1,10 +1,10 @@
-#include "../../network/rpc_types.hpp"
-#include "../../utils/config.hpp"
-#include "../../utils/version.hpp"
-#include "../include/server_lifecycle.hpp"
-#include "head_config.hpp"
-#include "head_server.hpp"
-#include "in_memory_metadata_store.hpp"
+#include "network/rpc/rpc_types.hpp"
+#include "utils/config/config.hpp"
+#include "utils/version.hpp"
+#include "server/include/server_lifecycle.hpp"
+#include "server/head_server/head_config.hpp"
+#include "server/head_server/head_server.hpp"
+#include "server/head_server/metadata/in_memory_metadata_store.hpp"
 
 #include <cstdlib>
 #include <iostream>

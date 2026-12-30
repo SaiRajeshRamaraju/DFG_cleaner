@@ -1,8 +1,8 @@
-#include "chunk_server.hpp"
+#include "server/chunk_server/chunk_server.hpp"
 
-#include "../../network/rpc_codec.hpp"
-#include "../../network/rpc_frame.hpp"
-#include "chunk_rpc_handlers.hpp"
+#include "network/rpc/rpc_codec.hpp"
+#include "network/rpc/rpc_frame.hpp"
+#include "server/chunk_server/handlers/chunk_rpc_handlers.hpp"
 
 #include <algorithm>
 #include <array>

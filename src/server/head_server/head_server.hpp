@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../network/rpc_types.hpp"
-#include "../../network/tcp_transport.hpp"
-#include "control_rpc_handler.hpp"
-#include "metadata_types.hpp"
-#include "upload_forwarder.hpp"
+#include "network/rpc/rpc_types.hpp"
+#include "network/transport/tcp_transport.hpp"
+#include "server/head_server/handlers/control_rpc_handler.hpp"
+#include "server/head_server/metadata/metadata_types.hpp"
+#include "server/head_server/workers/upload_forwarder.hpp"
 
 #include <atomic>
 #include <chrono>

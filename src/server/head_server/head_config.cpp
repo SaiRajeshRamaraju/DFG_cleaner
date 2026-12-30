@@ -1,8 +1,8 @@
-#include "head_config.hpp"
+#include "server/head_server/head_config.hpp"
 
-#include "../../network/rpc_types.hpp"
-#include "../../network/socket.hpp"
-#include "../../utils/config.hpp"
+#include "network/rpc/rpc_types.hpp"
+#include "network/transport/socket.hpp"
+#include "utils/config/config.hpp"
 
 #include <chrono>
 #include <limits>

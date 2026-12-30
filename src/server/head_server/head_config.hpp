@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../utils/json.hpp"
-#include "head_server.hpp"
-#include "metadata_types.hpp"
+#include "utils/config/json.hpp"
+#include "server/head_server/head_server.hpp"
+#include "server/head_server/metadata/metadata_types.hpp"
 
 #include <string>
 #include <vector>

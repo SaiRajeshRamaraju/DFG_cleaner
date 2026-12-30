@@ -1,9 +1,9 @@
-#include "../../network/rpc_types.hpp"
-#include "../../utils/config.hpp"
-#include "../../utils/version.hpp"
-#include "../include/server_lifecycle.hpp"
-#include "chunk_config.hpp"
-#include "chunk_server.hpp"
+#include "network/rpc/rpc_types.hpp"
+#include "utils/config/config.hpp"
+#include "utils/version.hpp"
+#include "server/include/server_lifecycle.hpp"
+#include "server/chunk_server/chunk_config.hpp"
+#include "server/chunk_server/chunk_server.hpp"
 
 #include <cstdlib>
 #include <iostream>

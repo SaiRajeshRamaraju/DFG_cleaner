@@ -1,7 +1,7 @@
-#include "../utils/version.hpp"
-#include "client_cli.hpp"
-#include "client_config.hpp"
-#include "connection.hpp"
+#include "utils/version.hpp"
+#include "client/cli/client_cli.hpp"
+#include "client/cli/client_config.hpp"
+#include "client/transfer/connection.hpp"
 
 #include <cstdlib>
 #include <iostream>

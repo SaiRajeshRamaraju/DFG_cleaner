@@ -1,12 +1,12 @@
-#include "network/heartbeat_client.hpp"
-#include "network/rpc_codec.hpp"
-#include "network/rpc_frame.hpp"
-#include "network/tcp_transport.hpp"
+#include "network/heartbeat/heartbeat_client.hpp"
+#include "network/rpc/rpc_codec.hpp"
+#include "network/rpc/rpc_frame.hpp"
+#include "network/transport/tcp_transport.hpp"
 #include "server/chunk_server/chunk_server.hpp"
-#include "server/chunk_server/chunk_store.hpp"
+#include "server/chunk_server/storage/chunk_store.hpp"
 #include "server/head_server/head_server.hpp"
-#include "server/head_server/in_memory_metadata_store.hpp"
-#include "utils/sha256.hpp"
+#include "server/head_server/metadata/in_memory_metadata_store.hpp"
+#include "utils/crypto/sha256.hpp"
 
 #include <atomic>
 #include <chrono>

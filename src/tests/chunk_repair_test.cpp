@@ -1,9 +1,9 @@
-#include "network/rpc_codec.hpp"
-#include "network/rpc_frame.hpp"
-#include "network/tcp_transport.hpp"
+#include "network/rpc/rpc_codec.hpp"
+#include "network/rpc/rpc_frame.hpp"
+#include "network/transport/tcp_transport.hpp"
 #include "server/chunk_server/chunk_server.hpp"
-#include "server/chunk_server/chunk_store.hpp"
-#include "utils/sha256.hpp"
+#include "server/chunk_server/storage/chunk_store.hpp"
+#include "utils/crypto/sha256.hpp"
 
 #include <cstdint>
 #include <filesystem>

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../network/heartbeat_client.hpp"
-#include "../../network/rpc_types.hpp"
-#include "../../network/tcp_transport.hpp"
-#include "chunk_store.hpp"
+#include "network/heartbeat/heartbeat_client.hpp"
+#include "network/rpc/rpc_types.hpp"
+#include "network/transport/tcp_transport.hpp"
+#include "server/chunk_server/storage/chunk_store.hpp"
 
 #include <atomic>
 #include <condition_variable>

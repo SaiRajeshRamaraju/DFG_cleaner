@@ -1,8 +1,8 @@
-#include "head_server.hpp"
+#include "server/head_server/head_server.hpp"
 
-#include "../../network/rpc_codec.hpp"
-#include "../../network/rpc_frame.hpp"
-#include "file_verifier.hpp"
+#include "network/rpc/rpc_codec.hpp"
+#include "network/rpc/rpc_frame.hpp"
+#include "server/head_server/workers/file_verifier.hpp"
 
 #include <algorithm>
 #include <cerrno>

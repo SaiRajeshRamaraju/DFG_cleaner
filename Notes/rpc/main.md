@@ -2,7 +2,7 @@
 
 All multi-byte integers are encoded in **big-endian (network byte order)**. Strings are length-prefixed as `uint32_t length + raw bytes`.
 
-Source of truth: [rpc_types.hpp](../../src/network/rpc_types.hpp) / [rpc_codec.cpp](../../src/network/rpc_codec.cpp) / [rpc_codec_data.cpp](../../src/network/rpc_codec_data.cpp) / [rpc_frame.cpp](../../src/network/rpc_frame.cpp).
+Source of truth: [rpc_types.hpp](../../src/network/rpc/rpc_types.hpp) / [rpc_codec.cpp](../../src/network/rpc/rpc_codec.cpp) / [rpc_codec_data.cpp](../../src/network/rpc/rpc_codec_data.cpp) / [rpc_frame.cpp](../../src/network/rpc/rpc_frame.cpp).
 
 ---
 

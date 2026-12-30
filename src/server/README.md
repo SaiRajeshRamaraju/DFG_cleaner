@@ -6,7 +6,12 @@
 src/server/
 ├── include/          # Plane-agnostic server helpers
 ├── head_server/      # Control plane (dfg-head-server)
+│   ├── metadata/     # dfg_metadata
+│   ├── handlers/     # Control-plane RPC dispatch
+│   └── workers/      # Upload forwarding and SHA-512 verification
 └── chunk_server/     # Data plane    (dfg-chunk-server)
+    ├── storage/      # dfg_storage
+    └── handlers/     # Data-plane RPC handlers
 ```
 
 Dependency direction (no cross-plane includes allowed):
@@ -38,12 +43,12 @@ Does **not** link `dfg_storage` or `dfg_data_plane`.
 | `main.cpp` | Thin CLI entrypoint (~50 lines): loads `argv[1]` or `config/head_server.json` via `head_config.hpp`, registers initial chunk servers, wires `InMemoryMetadataStore` and `HeadServer`, and waits on signals via `server_lifecycle.hpp`. |
 | `head_config.{hpp,cpp}` | Parses and validates `head_server.json` into `HeadAppConfig` (`HeadServerConfig` and initial `NodeEndpoint` entries) via `dfg_config`. |
 | `head_server.{hpp,cpp}` | Orchestrator owning the non-blocking Linux `epoll` loop, bounded per-session framing (leaves `UPLOAD_CHUNK` bytes in kernel buffers), `eventfd` wakeup, and bounded upload/verification worker pools. |
-| `control_rpc_handler.{hpp,cpp}` | Pure control-plane RPC dispatcher (`PING`, `GET_SERVER_CONFIG`, `REGISTER_NODE`, `REGISTER_UPLOAD`, `REGISTER_MANIFEST_PART`, `FINALIZE_MANIFEST`, `GET_UPLOAD_STATUS`, `COMPLETE_UPLOAD`, `GET_METADATA`, `LIST_FILES`, `DELETE_FILE`) and server-owned chunk-size policy (`16 MiB` for files `<= 1 GiB`, `64 MiB` for files `> 1 GiB`, or fixed override). |
-| `upload_forwarder.{hpp,cpp}` | Executes `UPLOAD_CHUNK` forwarding tasks: zero-copy `pipe2()`/`splice()`/`tee()` fan-out to chunk servers, replica ACK validation, peer-to-peer `REPAIR_CHUNK`, and authoritative metadata commit before sending `UPLOAD_ACK`. |
-| `file_verifier.{hpp,cpp}` | Ordered async whole-file SHA-512 verification outside metadata locks, with alternate-replica retry before committing (`COMMITTED`) or marking `VERIFICATION_FAILED`. |
-| `metadata_types.hpp` | `IMetadataStore`, `IMetadataSync`, `NoopMetadataSync`, plan/result structs, and `normalize_filename()`. |
-| `in_memory_metadata_store.{hpp,cpp}` | Single-node `InMemoryMetadataStore` write transitions (filename uniqueness, whole-file dedup/waiting aliases, atomic manifest batches, sealing, replica/chunk acceptance, verification leases, alias-safe delete). |
-| `in_memory_metadata_queries.cpp` | Read and planning queries on `InMemoryMetadataStore` (`list_chunk_servers`, `get_chunk_transfer_plan`, `get_upload_status`, `get_verification_plan`, `get_file_metadata`, `list_committed_files`). |
+| `handlers/control_rpc_handler.{hpp,cpp}` | Pure control-plane RPC dispatcher (`PING`, `GET_SERVER_CONFIG`, `REGISTER_NODE`, `REGISTER_UPLOAD`, `REGISTER_MANIFEST_PART`, `FINALIZE_MANIFEST`, `GET_UPLOAD_STATUS`, `COMPLETE_UPLOAD`, `GET_METADATA`, `LIST_FILES`, `DELETE_FILE`) and server-owned chunk-size policy (`16 MiB` for files `<= 1 GiB`, `64 MiB` for files `> 1 GiB`, or fixed override). |
+| `workers/upload_forwarder.{hpp,cpp}` | Executes `UPLOAD_CHUNK` forwarding tasks: zero-copy `pipe2()`/`splice()`/`tee()` fan-out to chunk servers, replica ACK validation, peer-to-peer `REPAIR_CHUNK`, and authoritative metadata commit before sending `UPLOAD_ACK`. |
+| `workers/file_verifier.{hpp,cpp}` | Ordered async whole-file SHA-512 verification outside metadata locks, with alternate-replica retry before committing (`COMMITTED`) or marking `VERIFICATION_FAILED`. |
+| `metadata/metadata_types.hpp` | `IMetadataStore`, `IMetadataSync`, `NoopMetadataSync`, plan/result structs, and `normalize_filename()`. |
+| `metadata/in_memory_metadata_store.{hpp,cpp}` | Single-node `InMemoryMetadataStore` write transitions (filename uniqueness, whole-file dedup/waiting aliases, atomic manifest batches, sealing, replica/chunk acceptance, verification leases, alias-safe delete). |
+| `metadata/in_memory_metadata_queries.cpp` | Read and planning queries on `InMemoryMetadataStore` (`list_chunk_servers`, `get_chunk_transfer_plan`, `get_upload_status`, `get_verification_plan`, `get_file_metadata`, `list_committed_files`). |
 
 > **Redis TODO:** Future Redis persistence (`RedisMetadataStore`) and cross-head synchronization (`RedisClusterSync`) plug in behind `IMetadataStore` and `IMetadataSync` inside `dfg_metadata` without touching `HeadServer` or `ChunkServer`.
 
@@ -59,8 +64,9 @@ Does **not** link `dfg_metadata` or `dfg_control_plane`.
 | `main.cpp` | Thin CLI entrypoint (~35 lines): loads `argv[1]` or `config/chunk_server.json` via `chunk_config.hpp`, wires `FileChunkStore` and `ChunkServer`, and waits on signals via `server_lifecycle.hpp`. |
 | `chunk_config.{hpp,cpp}` | Parses and validates `chunk_server.json` into `ChunkAppConfig` (`storage_dir` and `ChunkServerConfig`) via `dfg_config`. |
 | `chunk_server.{hpp,cpp}` | Owns the listener `poll()` accept loop, `eventfd` wakeup, bounded worker pool, optional startup `REGISTER_NODE` with the head server, and per-connection RPC framing loop. |
-| `chunk_rpc_handlers.{hpp,cpp}` | Data-plane RPC handlers over `IChunkStore`: `CHUNK_REPLICATION` (bounded streaming write), `DOWNLOAD_CHUNK` (zero-copy `sendfile()`), `REPAIR_CHUNK` (peer-to-peer pull + SHA-256 verification), and `DELETE_CHUNK` (idempotent removal). |
-| `chunk_store.{hpp,cpp}` | `IChunkStore`, `IChunkWriteSession`, RAII `ChunkReadHandle`, and `FileChunkStore` (Option A layout: `<base_dir>/<sha512[0..1]>/<sha512>/<chunk_index>.chunk`). Streams into `<base_dir>/.tmp/`, verifies size + SHA-256, calls `fdatasync()`, publishes with `renameat2(..., RENAME_NOREPLACE)` (atomic `link()`+`unlink()` fallback), and calls `fsync()` on parent directories before ACK. |
+| `handlers/chunk_rpc_handlers.{hpp,cpp}` | Data-plane RPC handlers over `IChunkStore`: `CHUNK_REPLICATION` (bounded streaming write), `DOWNLOAD_CHUNK` (zero-copy `sendfile()`), `REPAIR_CHUNK` (peer-to-peer pull + SHA-256 verification), and `DELETE_CHUNK` (idempotent removal). |
+| `storage/chunk_store.{hpp,cpp}` | `IChunkStore`, `IChunkWriteSession`, RAII `ChunkReadHandle`, and `FileChunkStore` (Option A layout: `<base_dir>/<sha512[0..1]>/<sha512>/<chunk_index>.chunk`). Streams into `<base_dir>/.tmp/`, verifies size + SHA-256, calls `fdatasync()`, publishes with `renameat2(..., RENAME_NOREPLACE)` (atomic `link()`+`unlink()` fallback), and calls `fsync()` on parent directories before ACK. |
+| `storage/chunk_store_fs.{hpp,cpp}` | Low-level filesystem durability helpers (`write_all_fd()`, `fsync_directory()`, `compute_file_sha256()`, `publish_no_replace()`, `quarantine_chunk_file()`). |
 
 ---
 

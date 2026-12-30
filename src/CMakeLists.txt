@@ -24,28 +24,28 @@ find_package(Threads REQUIRED)
 
 # Shared libraries (compiled once and reused by every plane and client).
 add_library(dfg_config STATIC
-    utils/json.cpp
-    utils/config.cpp
+    utils/config/json.cpp
+    utils/config/config.cpp
 )
 target_include_directories(dfg_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(dfg_config PRIVATE -Wall -Wextra)
 
 add_library(dfg_crypto STATIC
-    utils/sha256.cpp
+    utils/crypto/sha256.cpp
 )
 target_include_directories(dfg_crypto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dfg_crypto PUBLIC OpenSSL::Crypto)
 target_compile_options(dfg_crypto PRIVATE -Wall -Wextra)
 
 add_library(dfg_net STATIC
-    network/socket.cpp
-    network/tcp_transport.cpp
-    network/tcp_endpoints.cpp
-    network/zero_copy.cpp
-    network/rpc_codec.cpp
-    network/rpc_codec_data.cpp
-    network/rpc_frame.cpp
-    network/heartbeat_client.cpp
+    network/transport/socket.cpp
+    network/transport/tcp_transport.cpp
+    network/transport/tcp_endpoints.cpp
+    network/transport/zero_copy.cpp
+    network/rpc/rpc_codec.cpp
+    network/rpc/rpc_codec_data.cpp
+    network/rpc/rpc_frame.cpp
+    network/heartbeat/heartbeat_client.cpp
 )
 target_include_directories(dfg_net PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dfg_net PUBLIC dfg_crypto)
@@ -55,17 +55,17 @@ target_compile_options(dfg_net PRIVATE -Wall -Wextra)
 if(DFG_BUILD_HEAD_SERVER)
     # TODO(redis): Add Redis client dependency only to dfg_metadata once implemented.
     add_library(dfg_metadata STATIC
-        server/head_server/in_memory_metadata_store.cpp
-        server/head_server/in_memory_metadata_queries.cpp
+        server/head_server/metadata/in_memory_metadata_store.cpp
+        server/head_server/metadata/in_memory_metadata_queries.cpp
     )
     target_include_directories(dfg_metadata PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(dfg_metadata PUBLIC dfg_net dfg_crypto)
     target_compile_options(dfg_metadata PRIVATE -Wall -Wextra)
 
     add_library(dfg_control_plane STATIC
-        server/head_server/control_rpc_handler.cpp
-        server/head_server/upload_forwarder.cpp
-        server/head_server/file_verifier.cpp
+        server/head_server/handlers/control_rpc_handler.cpp
+        server/head_server/workers/upload_forwarder.cpp
+        server/head_server/workers/file_verifier.cpp
         server/head_server/head_server.cpp
     )
     target_include_directories(dfg_control_plane PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -83,15 +83,15 @@ endif()
 # Data plane: chunk server (does NOT link dfg_metadata or dfg_control_plane).
 if(DFG_BUILD_CHUNK_SERVER)
     add_library(dfg_storage STATIC
-        server/chunk_server/chunk_store_fs.cpp
-        server/chunk_server/chunk_store.cpp
+        server/chunk_server/storage/chunk_store_fs.cpp
+        server/chunk_server/storage/chunk_store.cpp
     )
     target_include_directories(dfg_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(dfg_storage PUBLIC dfg_crypto)
     target_compile_options(dfg_storage PRIVATE -Wall -Wextra)
 
     add_library(dfg_data_plane STATIC
-        server/chunk_server/chunk_rpc_handlers.cpp
+        server/chunk_server/handlers/chunk_rpc_handlers.cpp
         server/chunk_server/chunk_server.cpp
     )
     target_include_directories(dfg_data_plane PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -109,17 +109,17 @@ endif()
 # Client library and CLI.
 if(DFG_BUILD_CLIENT)
     add_library(dfg_client_lib STATIC
-        client/file_hasher.cpp
-        client/chunk_transfer.cpp
-        client/connection.cpp
+        client/transfer/file_hasher.cpp
+        client/transfer/chunk_transfer.cpp
+        client/transfer/connection.cpp
     )
     target_include_directories(dfg_client_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(dfg_client_lib PUBLIC dfg_net dfg_crypto Threads::Threads)
     target_compile_options(dfg_client_lib PRIVATE -Wall -Wextra)
 
     add_executable(dfg-client
-        client/client_config.cpp
-        client/client_cli.cpp
+        client/cli/client_config.cpp
+        client/cli/client_cli.cpp
         client/main.cpp
     )
     target_link_libraries(dfg-client PRIVATE dfg_client_lib dfg_config)
@@ -178,8 +178,8 @@ if(DFG_BUILD_TESTS AND DFG_BUILD_HEAD_SERVER AND DFG_BUILD_CHUNK_SERVER AND DFG_
         tests/config_test.cpp
         server/head_server/head_config.cpp
         server/chunk_server/chunk_config.cpp
-        client/client_config.cpp
-        client/client_cli.cpp
+        client/cli/client_config.cpp
+        client/cli/client_cli.cpp
     )
     target_link_libraries(config_test PRIVATE dfg_config dfg_net dfg_crypto)
     target_compile_definitions(config_test PRIVATE

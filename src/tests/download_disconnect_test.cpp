@@ -1,7 +1,7 @@
-#include "client/connection.hpp"
-#include "network/rpc_codec.hpp"
-#include "network/rpc_frame.hpp"
-#include "network/tcp_transport.hpp"
+#include "client/transfer/connection.hpp"
+#include "network/rpc/rpc_codec.hpp"
+#include "network/rpc/rpc_frame.hpp"
+#include "network/transport/tcp_transport.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -150,13 +150,13 @@ int main() {
 
         const fs::path chunk_cfg = tmp.path / "chunk.json";
         const fs::path chunk_log = tmp.path / "chunk.log";
-        write_text(chunk_cfg,
-                   std::string(R"({"host":"127.0.0.1","port":0,)") +
-                       R"("node_id":"chunk-test",)" +
-                       R"("advertise_host":"127.0.0.1",)" +
-                       R"("storage_dir":")" + (tmp.path / "chunks").string() +
-                       R"(","head_endpoint":"127.0.0.1:)" +
-                       std::to_string(head_port) + R"("})");
+        write_text(chunk_cfg, std::string(R"({"host":"127.0.0.1","port":0,)") +
+                                  R"("node_id":"chunk-test",)" +
+                                  R"("advertise_host":"127.0.0.1",)" +
+                                  R"("storage_dir":")" +
+                                  (tmp.path / "chunks").string() +
+                                  R"(","head_endpoint":"127.0.0.1:)" +
+                                  std::to_string(head_port) + R"("})");
 
         ChildGuard chunk{
             spawn_with_log(DFG_CHUNK_SERVER_BIN, chunk_cfg, chunk_log)};

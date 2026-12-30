@@ -1,7 +1,7 @@
-#include "chunk_config.hpp"
+#include "server/chunk_server/chunk_config.hpp"
 
-#include "../../network/rpc_types.hpp"
-#include "../../utils/config.hpp"
+#include "network/rpc/rpc_types.hpp"
+#include "utils/config/config.hpp"
 
 #include <limits>
 #include <stdexcept>
