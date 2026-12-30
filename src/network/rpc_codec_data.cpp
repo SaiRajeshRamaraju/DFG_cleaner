@@ -1,9 +1,16 @@
 #include "rpc_codec.hpp"
 
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 
 namespace dfg::protocol {
 namespace {
+
+bool is_valid_content_state(uint8_t v) noexcept {
+    return v >= static_cast<uint8_t>(ContentState::RegisteringManifest) &&
+           v <= static_cast<uint8_t>(ContentState::Deleted);
+}
 
 constexpr std::size_t MAX_ENCODED_STRING = 4096;
 constexpr std::size_t MAX_RANGES_COUNT = 65536;
@@ -149,6 +156,11 @@ std::vector<uint8_t> encode(const UploadStatusResponse& p) {
     w.write_u8(static_cast<uint8_t>(p.state));
     w.write_u64(p.chunk_count);
     w.write_u64(p.accepted_count);
+    if (p.missing_manifest_ranges.size() >
+            std::numeric_limits<uint32_t>::max() ||
+        p.missing_chunks.size() > std::numeric_limits<uint32_t>::max()) {
+        throw std::length_error("upload status range count exceeds uint32");
+    }
     w.write_u32(static_cast<uint32_t>(p.missing_manifest_ranges.size()));
     for (const auto& rg : p.missing_manifest_ranges) {
         w.write_u64(rg.start);
@@ -169,8 +181,9 @@ bool decode(const uint8_t* data, std::size_t len, UploadStatusResponse& out) {
     uint32_t mr_count = 0;
     uint32_t mc_count = 0;
     if (!r.read_array(out.file_hash) || !r.read_u8(state) ||
-        !r.read_u64(out.chunk_count) || !r.read_u64(out.accepted_count) ||
-        !r.read_u32(mr_count) || mr_count > MAX_RANGES_COUNT) {
+        !is_valid_content_state(state) || !r.read_u64(out.chunk_count) ||
+        !r.read_u64(out.accepted_count) || !r.read_u32(mr_count) ||
+        mr_count > MAX_RANGES_COUNT) {
         return false;
     }
     out.state = static_cast<ContentState>(state);
@@ -215,7 +228,8 @@ std::vector<uint8_t> encode(const CompleteUploadResponse& p) {
 bool decode(const uint8_t* data, std::size_t len, CompleteUploadResponse& out) {
     ByteReader r(data, len);
     uint8_t state = 0;
-    if (!r.read_array(out.file_hash) || !r.read_u8(state) || !r.at_end()) {
+    if (!r.read_array(out.file_hash) || !r.read_u8(state) ||
+        !is_valid_content_state(state) || !r.at_end()) {
         return false;
     }
     out.state = static_cast<ContentState>(state);
@@ -234,6 +248,9 @@ bool decode(const uint8_t* data, std::size_t len, GetMetadataRequest& out) {
 }
 
 std::vector<uint8_t> encode(const MetadataResponse& p) {
+    if (p.chunks.size() > std::numeric_limits<uint32_t>::max()) {
+        throw std::length_error("metadata chunk count exceeds uint32");
+    }
     ByteWriter w;
     w.write_string(p.file_name);
     w.write_array(p.file_hash);
@@ -241,6 +258,9 @@ std::vector<uint8_t> encode(const MetadataResponse& p) {
     w.write_u64(p.chunk_size_bytes);
     w.write_u32(static_cast<uint32_t>(p.chunks.size()));
     for (const auto& c : p.chunks) {
+        if (c.replicas.size() > std::numeric_limits<uint16_t>::max()) {
+            throw std::length_error("metadata replica count exceeds uint16");
+        }
         w.write_u64(c.chunk_index);
         w.write_u64(c.expected_size);
         w.write_array(c.expected_sha256);
@@ -297,6 +317,9 @@ bool decode(const uint8_t* data, std::size_t len, ListFilesRequest& out) {
 }
 
 std::vector<uint8_t> encode(const ListFilesResponse& p) {
+    if (p.files.size() > std::numeric_limits<uint32_t>::max()) {
+        throw std::length_error("list files count exceeds uint32");
+    }
     ByteWriter w;
     w.write_u32(static_cast<uint32_t>(p.files.size()));
     for (const auto& f : p.files) {

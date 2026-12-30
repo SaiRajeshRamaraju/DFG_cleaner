@@ -1,9 +1,30 @@
 #include "rpc_codec.hpp"
 
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 
 namespace dfg::protocol {
 namespace {
+
+bool is_valid_hash_algo(uint8_t v) noexcept {
+    return v == static_cast<uint8_t>(HashAlgorithm::Sha256) ||
+           v == static_cast<uint8_t>(HashAlgorithm::Sha512);
+}
+
+bool is_valid_content_state(uint8_t v) noexcept {
+    return v >= static_cast<uint8_t>(ContentState::RegisteringManifest) &&
+           v <= static_cast<uint8_t>(ContentState::Deleted);
+}
+
+bool is_valid_register_outcome(uint8_t v) noexcept {
+    return v >= static_cast<uint8_t>(RegisterOutcome::Created) &&
+           v <= static_cast<uint8_t>(RegisterOutcome::WaitingForContent);
+}
+
+bool is_valid_error_code(uint16_t v) noexcept {
+    return v <= static_cast<uint16_t>(ErrorCode::InternalError);
+}
 
 void put_u16_be(uint8_t* dst, uint16_t v) noexcept {
     dst[0] = static_cast<uint8_t>((v >> 8) & 0xFF);
@@ -56,7 +77,8 @@ MessageHeader make_header(MsgType type, uint64_t payload_len,
 }
 
 bool validate_header(const MessageHeader& hdr) noexcept {
-    return hdr.magic == DFG_MAGIC && hdr.version == DFG_PROTOCOL_VERSION;
+    return hdr.magic == DFG_MAGIC && hdr.version == DFG_PROTOCOL_VERSION &&
+           hdr.flags == 0;
 }
 
 std::array<uint8_t, RPC_HEADER_SIZE>
@@ -218,6 +240,9 @@ void ByteWriter::write_bytes(const void* data, std::size_t len) {
     buf_.insert(buf_.end(), ptr, ptr + len);
 }
 void ByteWriter::write_string(std::string_view str) {
+    if (str.size() > std::numeric_limits<uint32_t>::max()) {
+        throw std::length_error("string exceeds uint32 length prefix");
+    }
     write_u32(static_cast<uint32_t>(str.size()));
     write_bytes(str.data(), str.size());
 }
@@ -277,8 +302,8 @@ std::vector<uint8_t> encode(const ErrorPayload& p) {
 bool decode(const uint8_t* data, std::size_t len, ErrorPayload& out) {
     ByteReader r(data, len);
     uint16_t code = 0;
-    if (!r.read_u16(code) || !r.read_string(out.message, MAX_ENCODED_STRING) ||
-        !r.at_end()) {
+    if (!r.read_u16(code) || !is_valid_error_code(code) ||
+        !r.read_string(out.message, MAX_ENCODED_STRING) || !r.at_end()) {
         return false;
     }
     out.code = static_cast<ErrorCode>(code);
@@ -363,7 +388,8 @@ bool decode(const uint8_t* data, std::size_t len, RegisterUploadRequest& out) {
     if (!r.read_string(out.file_name, 1024) ||
         !r.read_u64(out.file_size_bytes) || !r.read_array(out.file_hash) ||
         !r.read_u64(out.chunk_count) || !r.read_u64(out.chunk_size_bytes) ||
-        !r.read_u8(fh) || !r.read_u8(ch) || !r.at_end()) {
+        !r.read_u8(fh) || !is_valid_hash_algo(fh) || !r.read_u8(ch) ||
+        !is_valid_hash_algo(ch) || !r.at_end()) {
         return false;
     }
     out.file_hash_algo = static_cast<HashAlgorithm>(fh);
@@ -386,7 +412,8 @@ bool decode(const uint8_t* data, std::size_t len, RegisterUploadResponse& out) {
     ByteReader r(data, len);
     uint8_t outcome = 0;
     uint8_t state = 0;
-    if (!r.read_u8(outcome) || !r.read_u8(state) ||
+    if (!r.read_u8(outcome) || !is_valid_register_outcome(outcome) ||
+        !r.read_u8(state) || !is_valid_content_state(state) ||
         !r.read_array(out.file_hash) ||
         !r.read_string(out.assigned_head_id, 256) ||
         !r.read_u64(out.chunk_size_bytes) || !r.read_u64(out.chunk_count) ||
@@ -399,6 +426,9 @@ bool decode(const uint8_t* data, std::size_t len, RegisterUploadResponse& out) {
 }
 
 std::vector<uint8_t> encode(const RegisterManifestPartRequest& p) {
+    if (p.chunk_hashes.size() > std::numeric_limits<uint32_t>::max()) {
+        throw std::length_error("manifest batch exceeds uint32 count");
+    }
     ByteWriter w;
     w.write_array(p.file_hash);
     w.write_u64(p.start_chunk_index);
@@ -468,7 +498,8 @@ bool decode(const uint8_t* data, std::size_t len,
     ByteReader r(data, len);
     uint8_t state = 0;
     if (!r.read_array(out.file_hash) || !r.read_u8(state) ||
-        !r.read_u64(out.chunk_count) || !r.at_end()) {
+        !is_valid_content_state(state) || !r.read_u64(out.chunk_count) ||
+        !r.at_end()) {
         return false;
     }
     out.state = static_cast<ContentState>(state);

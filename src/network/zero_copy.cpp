@@ -87,8 +87,10 @@ bool drain_replica_pipes(const std::vector<int>& dst_fds,
                 const auto elapsed =
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         now - last_progress[idx]);
+                const int64_t bounded_elapsed =
+                    std::min<int64_t>(elapsed.count(), progress_timeout_ms);
                 const int rem =
-                    progress_timeout_ms - static_cast<int>(elapsed.count());
+                    progress_timeout_ms - static_cast<int>(bounded_elapsed);
                 if (rem <= 0) {
                     retire_replica(idx, result, pipes, pending);
                 } else {
@@ -163,8 +165,10 @@ SpliceFanoutResult splice_to_replicas(int src_fd,
     std::vector<PipePair> pipes(count);
     std::size_t min_cap = std::numeric_limits<std::size_t>::max();
     for (std::size_t i = 0; i < count; ++i) {
-        pipes[i] = PipePair::create(true, true);
-        min_cap = std::min(min_cap, pipes[i].capacity());
+        if (i + 1 == count || result.replica_ok[i]) {
+            pipes[i] = PipePair::create(true, true);
+            min_cap = std::min(min_cap, pipes[i].capacity());
+        }
     }
     const std::size_t batch_cap = std::min<std::size_t>(min_cap, 65536);
 
@@ -204,35 +208,53 @@ SpliceFanoutResult splice_to_replicas(int src_fd,
             return result;
         }
 
-        const auto n = static_cast<std::size_t>(in_bytes);
-        remaining -= n;
-        result.bytes_read += n;
+        std::size_t rem = static_cast<std::size_t>(in_bytes);
+        remaining -= rem;
+        result.bytes_read += rem;
 
-        std::vector<std::size_t> pending(count, 0);
-        pending[count - 1] = n;
+        // Track how many leading bytes of in_pipe have already been teed into
+        // each replica's pipe so partial tee() returns never duplicate bytes or
+        // spuriously drop healthy replicas.
+        std::vector<std::size_t> have(count, 0);
+        while (rem > 0) {
+            std::vector<std::size_t> pending(count, 0);
+            std::size_t step = rem;
 
-        for (std::size_t i = 0; i + 1 < count; ++i) {
-            if (!result.replica_ok[i])
-                continue;
-            const ssize_t teed = ::tee(in_pipe.read_fd(), pipes[i].write_fd(),
-                                       n, SPLICE_F_NONBLOCK);
-            if (teed == static_cast<ssize_t>(n)) {
-                pending[i] = n;
+            for (std::size_t i = 0; i + 1 < count; ++i) {
+                if (!result.replica_ok[i])
+                    continue;
+                if (have[i] == 0) {
+                    ssize_t teed = -1;
+                    do {
+                        teed = ::tee(in_pipe.read_fd(), pipes[i].write_fd(),
+                                     rem, SPLICE_F_NONBLOCK);
+                    } while (teed < 0 && errno == EINTR);
+                    if (teed > 0) {
+                        have[i] = static_cast<std::size_t>(teed);
+                        pending[i] = have[i];
+                    } else {
+                        result.replica_ok[i] = false;
+                        continue;
+                    }
+                }
+                step = std::min(step, have[i]);
+            }
+
+            if (result.replica_ok[count - 1]) {
+                pending[count - 1] = step;
             } else {
-                if (teed > 0)
-                    discard_pipe_bytes(pipes[i].read_fd(),
-                                       static_cast<std::size_t>(teed));
-                result.replica_ok[i] = false;
+                discard_pipe_bytes(in_pipe.read_fd(), step);
+            }
+
+            drain_replica_pipes(dst_fds, pipes, pending, result,
+                                progress_timeout_ms);
+
+            rem -= step;
+            for (std::size_t i = 0; i + 1 < count; ++i) {
+                if (result.replica_ok[i])
+                    have[i] -= step;
             }
         }
-
-        if (!result.replica_ok[count - 1]) {
-            discard_pipe_bytes(in_pipe.read_fd(), pending[count - 1]);
-            pending[count - 1] = 0;
-        }
-
-        drain_replica_pipes(dst_fds, pipes, pending, result,
-                            progress_timeout_ms);
     }
 
     return result;

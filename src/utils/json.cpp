@@ -1,7 +1,9 @@
 #include "json.hpp"
 
 #include <cctype>
+#include <cerrno>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -147,6 +149,9 @@ private:
                 break;
             case 'u': {
                 uint32_t cp = parse_hex4();
+                if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    fail("unexpected lone low surrogate");
+                }
                 if (cp >= 0xD800 && cp <= 0xDBFF) {
                     if (peek() != '\\')
                         fail("expected low surrogate");
@@ -223,8 +228,10 @@ private:
         }
         const std::string buf(token);
         char* end = nullptr;
+        errno = 0;
         const double d = std::strtod(buf.c_str(), &end);
-        if (end != buf.c_str() + buf.size())
+        if (end != buf.c_str() + buf.size() || errno == ERANGE ||
+            !std::isfinite(d))
             fail("number out of range");
         return JsonValue(d);
     }

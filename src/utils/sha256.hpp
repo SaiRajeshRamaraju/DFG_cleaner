@@ -38,6 +38,7 @@ public:
     void update(const void* data, std::size_t len);
     std::vector<uint8_t> finalize();
     void reset();
+    [[nodiscard]] IncrementalHasher clone() const;
 
     [[nodiscard]] HashAlgorithm algorithm() const noexcept {
         return algorithm_;

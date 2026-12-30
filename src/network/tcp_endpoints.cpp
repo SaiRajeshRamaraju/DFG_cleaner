@@ -179,7 +179,11 @@ TcpStream TcpConnector::connect(const std::string& host, std::uint16_t port,
                 const auto rem =
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         deadline - Clock::now());
-                rem_ms = rem.count() > 0 ? static_cast<int>(rem.count()) : 0;
+                if (rem.count() <= 0) {
+                    last_errno = ETIMEDOUT;
+                    break;
+                }
+                rem_ms = static_cast<int>(rem.count());
             }
             int poll_err = 0;
             if (poll_connect_ready(candidate.fd(), rem_ms, poll_err) ==

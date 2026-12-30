@@ -76,6 +76,8 @@ struct IncrementalHasher::Impl {
         }
     }
 
+    explicit Impl(EVP_MD_CTX* existing_ctx) : ctx(existing_ctx) {}
+
     ~Impl() {
         if (ctx) {
             EVP_MD_CTX_free(ctx);
@@ -126,6 +128,23 @@ void IncrementalHasher::reset() {
     if (EVP_DigestInit_ex(impl_->ctx, resolve_md(algorithm_), nullptr) != 1) {
         throw std::runtime_error("EVP_DigestInit_ex reset failed");
     }
+}
+
+IncrementalHasher IncrementalHasher::clone() const {
+    if (!impl_ || !impl_->ctx) {
+        throw std::logic_error("IncrementalHasher is in a moved-from state");
+    }
+    EVP_MD_CTX* copy = EVP_MD_CTX_new();
+    if (!copy) {
+        throw std::runtime_error("EVP_MD_CTX_new failed during clone");
+    }
+    if (EVP_MD_CTX_copy_ex(copy, impl_->ctx) != 1) {
+        EVP_MD_CTX_free(copy);
+        throw std::runtime_error("EVP_MD_CTX_copy_ex failed");
+    }
+    IncrementalHasher out(algorithm_);
+    out.impl_ = std::make_unique<Impl>(copy);
+    return out;
 }
 
 Sha256Digest sha256(const void* data, std::size_t len) {
