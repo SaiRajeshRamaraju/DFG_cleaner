@@ -156,6 +156,24 @@ void test_head_config() {
                 parse_json(R"({"port": 9000, "chunk_servers": [123]})"));
         },
         "head rejects non-object/string chunk_servers entry");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::head_server::parse_head_config(parse_json(
+                R"({"port": 9000, "chunk_servers": ["127.0.0.1:0"]})"));
+        },
+        "head rejects port 0 in chunk_servers");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::head_server::parse_head_config(
+                parse_json(R"({"port": 9000, "max_chunk_size": 0})"));
+        },
+        "head rejects zero max_chunk_size");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::head_server::parse_head_config(
+                parse_json(R"({"port": 9000, "io_timeout_ms": 0})"));
+        },
+        "head rejects zero io_timeout_ms");
 }
 
 void test_chunk_config() {
@@ -186,6 +204,24 @@ void test_chunk_config() {
                 parse_json(R"({"port": 70000})"));
         },
         "chunk rejects out-of-range port");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::cluster_server::parse_chunk_config(
+                parse_json(R"({"port": 9101, "max_chunk_size": 0})"));
+        },
+        "chunk rejects zero max_chunk_size");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::cluster_server::parse_chunk_config(
+                parse_json(R"({"port": 9101, "worker_threads": 0})"));
+        },
+        "chunk rejects zero worker_threads");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::cluster_server::parse_chunk_config(
+                parse_json(R"({"port": 9101, "io_timeout_ms": 0})"));
+        },
+        "chunk rejects zero io_timeout_ms");
 }
 
 dfg::client::ClientCliResult run_cli(std::initializer_list<const char*> args,
@@ -251,6 +287,18 @@ void test_client_config() {
                 parse_json(R"({"verify_timeout_ms": -1})"));
         },
         "client rejects negative verify_timeout_ms");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::client::parse_client_defaults(
+                parse_json(R"({"io_timeout_ms": 0})"));
+        },
+        "client rejects zero io_timeout_ms");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::client::parse_client_defaults(
+                parse_json(R"({"verify_timeout_ms": 0})"));
+        },
+        "client rejects zero verify_timeout_ms");
 }
 
 void test_client_cli() {
@@ -376,6 +424,18 @@ void test_client_cli() {
     assert_throws_invalid(
         [&] { (void)run_cli({"dfg-client", "--bogus", "ping"}, cfg_path); },
         "cli rejects unknown option");
+    assert_throws_invalid(
+        [&] {
+            (void)run_cli({"dfg-client", "upload", "a.bin", "--name", ""},
+                          cfg_path);
+        },
+        "cli rejects empty --name");
+    assert_throws_invalid(
+        [&] {
+            (void)run_cli({"dfg-client", "download", "a.bin", "--out", ""},
+                          cfg_path);
+        },
+        "cli rejects empty --out");
 
     bool missing_explicit_threw = false;
     try {

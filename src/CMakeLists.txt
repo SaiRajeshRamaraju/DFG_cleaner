@@ -187,4 +187,21 @@ if(DFG_BUILD_TESTS AND DFG_BUILD_HEAD_SERVER AND DFG_BUILD_CHUNK_SERVER AND DFG_
     )
     target_compile_options(config_test PRIVATE -Wall -Wextra)
     add_test(NAME config_test COMMAND config_test)
+
+    add_executable(review_fixes_test
+        tests/review_fixes_test.cpp
+    )
+    target_link_libraries(review_fixes_test PRIVATE
+        dfg_control_plane
+        dfg_data_plane
+        dfg_storage
+        dfg_metadata
+        dfg_client_lib
+        dfg_config
+        dfg_net
+        dfg_crypto
+        Threads::Threads
+    )
+    target_compile_options(review_fixes_test PRIVATE -Wall -Wextra)
+    add_test(NAME review_fixes_test COMMAND review_fixes_test)
 endif()
