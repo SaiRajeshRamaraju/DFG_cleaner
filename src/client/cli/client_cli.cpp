@@ -1,10 +1,14 @@
 #include "client/cli/client_cli.hpp"
 
+#include <argparse/argparse.hpp>
+
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -15,97 +19,23 @@
 namespace dfg::client {
 namespace {
 
-// Maps a CLI action keyword (e.g. "upload") to its ClientAction enum value.
-// Throws std::invalid_argument on unrecognized names.
-ClientAction parse_action(std::string_view action) {
-    if (action == "ping")
-        return ClientAction::Ping;
-    if (action == "list")
-        return ClientAction::List;
-    if (action == "upload")
-        return ClientAction::Upload;
-    if (action == "download")
-        return ClientAction::Download;
-    if (action == "status")
-        return ClientAction::Status;
-    if (action == "delete")
-        return ClientAction::Delete;
-    throw std::invalid_argument(
-        "unknown action '" + std::string(action) +
-        "' (expected ping, list, upload, download, status, delete, version)");
-}
+// Maps a subcommand keyword to its ClientAction enum value.
+struct ActionSpec {
+    std::string_view name;
+    ClientAction action;
+};
 
-// Returns the lowercase CLI keyword corresponding to a ClientAction value.
-std::string_view action_name(ClientAction action) {
-    switch (action) {
-    case ClientAction::Ping:
-        return "ping";
-    case ClientAction::List:
-        return "list";
-    case ClientAction::Upload:
-        return "upload";
-    case ClientAction::Download:
-        return "download";
-    case ClientAction::Status:
-        return "status";
-    case ClientAction::Delete:
-        return "delete";
-    }
-    return "unknown";
-}
+constexpr std::array<ActionSpec, 6> kActionSpecs{{
+    {"ping", ClientAction::Ping},
+    {"list", ClientAction::List},
+    {"upload", ClientAction::Upload},
+    {"download", ClientAction::Download},
+    {"status", ClientAction::Status},
+    {"delete", ClientAction::Delete},
+}};
 
-// Parses a base-10 non-negative integer in [0, max_value] for the named CLI
-// flag. Throws std::invalid_argument on empty, non-numeric, or out-of-range
-// text.
-template <typename Int>
-Int parse_non_negative_integer(std::string_view text, std::string_view flag,
-                               Int max_value) {
-    if (text.empty()) {
-        throw std::invalid_argument(std::string(flag) +
-                                    " requires a numeric value");
-    }
-    uint64_t value = 0;
-    const char* begin = text.data();
-    const char* end = begin + text.size();
-    const auto [ptr, ec] = std::from_chars(begin, end, value);
-    if (ec != std::errc{} || ptr != end) {
-        throw std::invalid_argument(std::string(flag) +
-                                    " must be a non-negative integer, got '" +
-                                    std::string(text) + "'");
-    }
-    if (value > static_cast<uint64_t>(max_value)) {
-        throw std::invalid_argument(
-            std::string(flag) + " value out of range: " + std::string(text));
-    }
-    return static_cast<Int>(value);
-}
-
-// Parses a TCP port flag value in the inclusive range 1..65535.
-uint16_t parse_port(std::string_view text) {
-    const uint32_t port =
-        parse_non_negative_integer<uint32_t>(text, "--port", 65535);
-    if (port == 0) {
-        throw std::invalid_argument("--port must be between 1 and 65535");
-    }
-    return static_cast<uint16_t>(port);
-}
-
-// Returns the inline `--flag=value` payload or consumes the next argv entry.
-// Throws std::invalid_argument if no value follows the flag.
-std::string_view require_value(int argc, char* const* argv, int& i,
-                               std::string_view flag,
-                               std::optional<std::string_view> inline_val) {
-    if (inline_val.has_value()) {
-        return *inline_val;
-    }
-    if (i + 1 >= argc) {
-        throw std::invalid_argument("missing value for " + std::string(flag));
-    }
-    return std::string_view(argv[++i]);
-}
-
-// Intermediate result of scanning raw CLI flags and positional arguments
-// before action-specific validation and config merging.
+// Raw option values populated by argparse before config merging and
+// action-specific validation.
 struct ParsedArgs {
     bool show_help = false;
     bool show_version = false;
@@ -119,99 +49,267 @@ struct ParsedArgs {
     std::optional<std::string> remote_name;
     std::optional<std::size_t> pool_size;
     std::optional<std::string> out_path;
-    std::vector<std::string> positionals;
 };
 
-// Scans argv into structured option values and positional tokens, honoring
-// `--` as the end-of-options marker and returning early on help/version flags.
-ParsedArgs scan_args(int argc, char* const* argv) {
-    ParsedArgs args;
-    bool after_double_dash = false;
+// Subparsers owned alongside the root ArgumentParser for dfg-client.
+struct ClientParsers {
+    argparse::ArgumentParser root;
+    argparse::ArgumentParser ping;
+    argparse::ArgumentParser list;
+    argparse::ArgumentParser upload;
+    argparse::ArgumentParser download;
+    argparse::ArgumentParser status;
+    argparse::ArgumentParser del;
+    argparse::ArgumentParser version;
 
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view tok(argv[i]);
-        if (after_double_dash) {
-            args.positionals.emplace_back(tok);
-            continue;
-        }
-        if (tok == "--") {
-            after_double_dash = true;
-            continue;
-        }
-        if (tok == "-h" || tok == "--help") {
-            args.show_help = true;
-            return args;
-        }
-        if (tok == "-v" || tok == "--version") {
-            args.show_version = true;
-            return args;
-        }
+    // Constructs the root and subcommand parsers without auto-exiting on
+    // --help or --version so callers can inspect ClientCliResult directly.
+    ClientParsers()
+        : root("dfg-client", "", argparse::default_arguments::none),
+          ping("ping", "", argparse::default_arguments::none),
+          list("list", "", argparse::default_arguments::none),
+          upload("upload", "", argparse::default_arguments::none),
+          download("download", "", argparse::default_arguments::none),
+          status("status", "", argparse::default_arguments::none),
+          del("delete", "", argparse::default_arguments::none),
+          version("version", "", argparse::default_arguments::none) {}
+};
 
-        std::string_view flag = tok;
-        std::optional<std::string_view> inline_val;
-        if (tok.starts_with("--")) {
-            if (const std::size_t eq = tok.find('=');
-                eq != std::string_view::npos) {
-                flag = tok.substr(0, eq);
-                inline_val = tok.substr(eq + 1);
-            }
+// Parses a base-10 non-negative integer in [min_value, max_value] for flag.
+// Throws std::invalid_argument on empty, non-numeric, or out-of-range input.
+template <typename Int>
+Int parse_non_negative_integer(std::string_view text, std::string_view flag,
+                               Int min_value, Int max_value) {
+    if (text.empty()) {
+        throw std::invalid_argument(std::string(flag) +
+                                    " requires a numeric value");
+    }
+    uint64_t value = 0;
+    const char* begin = text.data();
+    const char* end = begin + text.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, value);
+    if (ec != std::errc{} || ptr != end) {
+        throw std::invalid_argument(std::string(flag) +
+                                    " must be a non-negative integer, got '" +
+                                    std::string(text) + "'");
+    }
+    if (value < static_cast<uint64_t>(min_value) ||
+        value > static_cast<uint64_t>(max_value)) {
+        if (min_value > 0) {
+            throw std::invalid_argument(std::string(flag) +
+                                        " must be between " +
+                                        std::to_string(min_value) + " and " +
+                                        std::to_string(max_value));
         }
+        throw std::invalid_argument(
+            std::string(flag) + " value out of range: " + std::string(text));
+    }
+    return static_cast<Int>(value);
+}
 
-        if (flag == "-c" || flag == "--config") {
-            const std::string_view v =
-                require_value(argc, argv, i, flag, inline_val);
-            if (v.empty())
+// Registers shared options on parser so they are accepted before or after the
+// selected subcommand.
+void add_common_options(argparse::ArgumentParser& parser, ParsedArgs& args) {
+    parser.add_argument("-h", "--help")
+        .flag()
+        .help("show this help message and exit")
+        .action([&args](const auto&) { args.show_help = true; });
+    parser.add_argument("-v", "--version")
+        .flag()
+        .help("show version information and exit")
+        .action([&args](const auto&) { args.show_version = true; });
+    parser.add_argument("-c", "--config")
+        .metavar("PATH")
+        .help("defaults JSON file (default: config/client.json if present)")
+        .action([&args](const std::string& val) {
+            if (val.empty()) {
                 throw std::invalid_argument("--config path cannot be empty");
-            args.config_path = std::string(v);
-        } else if (flag == "--host") {
-            const std::string_view v =
-                require_value(argc, argv, i, flag, inline_val);
-            if (v.empty())
+            }
+            args.config_path = val;
+        });
+    parser.add_argument("--host")
+        .metavar("HOST")
+        .help("head server host (overrides config)")
+        .action([&args](const std::string& val) {
+            if (val.empty()) {
                 throw std::invalid_argument("--host cannot be empty");
-            args.host = std::string(v);
-        } else if (flag == "-p" || flag == "--port") {
+            }
+            args.host = val;
+        });
+    parser.add_argument("-p", "--port")
+        .metavar("PORT")
+        .help("head server port 1..65535 (overrides config)")
+        .action([&args](const std::string& val) {
             args.port =
-                parse_port(require_value(argc, argv, i, flag, inline_val));
-        } else if (flag == "--io-timeout-ms") {
+                parse_non_negative_integer<uint16_t>(val, "--port", 1, 65535);
+        });
+    parser.add_argument("--io-timeout-ms")
+        .metavar("MS")
+        .help("I/O timeout in ms (overrides config)")
+        .action([&args](const std::string& val) {
             args.io_timeout_ms = parse_non_negative_integer<int>(
-                require_value(argc, argv, i, flag, inline_val),
-                "--io-timeout-ms", std::numeric_limits<int>::max());
-        } else if (flag == "--verify-timeout-ms") {
+                val, "--io-timeout-ms", 0, std::numeric_limits<int>::max());
+        });
+    parser.add_argument("--verify-timeout-ms")
+        .metavar("MS")
+        .help("upload verification timeout in ms (overrides config)")
+        .action([&args](const std::string& val) {
             args.verify_timeout_ms = parse_non_negative_integer<int>(
-                require_value(argc, argv, i, flag, inline_val),
-                "--verify-timeout-ms", std::numeric_limits<int>::max());
-        } else if (flag == "--limit") {
+                val, "--verify-timeout-ms", 0, std::numeric_limits<int>::max());
+        });
+}
+
+// Wires all global flags, subcommands, and action-specific options into p.
+void configure_client_parsers(ClientParsers& p, ParsedArgs& args) {
+    add_common_options(p.root, args);
+
+    p.ping.add_description("check head server reachability");
+    add_common_options(p.ping, args);
+
+    p.list.add_description("list committed files");
+    add_common_options(p.list, args);
+    p.list.add_argument("--limit")
+        .metavar("N")
+        .help("maximum files to return")
+        .action([&args](const std::string& val) {
             args.limit = parse_non_negative_integer<uint32_t>(
-                require_value(argc, argv, i, flag, inline_val), "--limit",
-                std::numeric_limits<uint32_t>::max());
-        } else if (flag == "--cursor") {
-            args.cursor =
-                std::string(require_value(argc, argv, i, flag, inline_val));
-        } else if (flag == "-n" || flag == "--name") {
-            const std::string_view v =
-                require_value(argc, argv, i, flag, inline_val);
-            if (v.empty())
+                val, "--limit", 0, std::numeric_limits<uint32_t>::max());
+        });
+    p.list.add_argument("--cursor")
+        .metavar("STR")
+        .help("pagination cursor")
+        .action([&args](const std::string& val) { args.cursor = val; });
+
+    p.upload.add_description("upload a local file");
+    add_common_options(p.upload, args);
+    p.upload.add_argument("file").nargs(0, 1).help("local file path to upload");
+    p.upload.add_argument("-n", "--name")
+        .metavar("REMOTE")
+        .help("remote file name override")
+        .action([&args](const std::string& val) {
+            if (val.empty()) {
                 throw std::invalid_argument("--name cannot be empty");
-            args.remote_name = std::string(v);
-        } else if (flag == "--pool-size") {
+            }
+            args.remote_name = val;
+        });
+    p.upload.add_argument("--pool-size")
+        .metavar("N")
+        .help("upload worker count (0 = auto)")
+        .action([&args](const std::string& val) {
             args.pool_size =
                 static_cast<std::size_t>(parse_non_negative_integer<int>(
-                    require_value(argc, argv, i, flag, inline_val),
-                    "--pool-size", std::numeric_limits<int>::max()));
-        } else if (flag == "-o" || flag == "--out") {
-            const std::string_view v =
-                require_value(argc, argv, i, flag, inline_val);
-            if (v.empty())
+                    val, "--pool-size", 0, std::numeric_limits<int>::max()));
+        });
+
+    p.download.add_description("download a remote file");
+    add_common_options(p.download, args);
+    p.download.add_argument("remote_file")
+        .nargs(0, 1)
+        .help("remote file name to download");
+    p.download.add_argument("-o", "--out")
+        .metavar("PATH")
+        .help("local output path override")
+        .action([&args](const std::string& val) {
+            if (val.empty()) {
                 throw std::invalid_argument("--out cannot be empty");
-            args.out_path = std::string(v);
-        } else if (tok.size() > 1 && tok.front() == '-') {
-            throw std::invalid_argument("unknown option: " + std::string(tok));
+            }
+            args.out_path = val;
+        });
+
+    p.status.add_description("query upload status by SHA-512 hex digest");
+    add_common_options(p.status, args);
+    p.status.add_argument("sha512_hex")
+        .nargs(0, 1)
+        .help("128-character hex SHA-512 digest");
+
+    p.del.add_description("delete a remote file");
+    add_common_options(p.del, args);
+    p.del.add_argument("remote_file")
+        .nargs(0, 1)
+        .help("remote file name to delete");
+
+    p.version.add_description("show version information and exit");
+    add_common_options(p.version, args);
+
+    p.root.add_subparser(p.ping);
+    p.root.add_subparser(p.list);
+    p.root.add_subparser(p.upload);
+    p.root.add_subparser(p.download);
+    p.root.add_subparser(p.status);
+    p.root.add_subparser(p.del);
+    p.root.add_subparser(p.version);
+}
+
+// Splits argv into tokens before `--` and literal positional tokens after `--`
+// because p-ranav/argparse does not implement `--` end-of-options splitting.
+void split_double_dash(int argc, char* const* argv,
+                       std::vector<std::string>& tokens_out,
+                       std::vector<std::string>& after_dd_out) {
+    tokens_out.clear();
+    after_dd_out.clear();
+    if (!argv || argc <= 0) {
+        tokens_out.emplace_back("dfg-client");
+        return;
+    }
+    tokens_out.emplace_back(argv[0]);
+    bool after_dd = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view tok(argv[i]);
+        if (!after_dd && tok == "--") {
+            after_dd = true;
+            continue;
+        }
+        if (after_dd) {
+            after_dd_out.emplace_back(tok);
         } else {
-            args.positionals.emplace_back(tok);
+            tokens_out.emplace_back(tok);
         }
     }
+}
 
-    return args;
+// Returns the name of the matched subcommand, or empty string if none matched.
+std::string_view selected_subcommand(const ClientParsers& p) {
+    for (const auto& spec : kActionSpecs) {
+        if (p.root.is_subcommand_used(spec.name)) {
+            return spec.name;
+        }
+    }
+    if (p.root.is_subcommand_used("version")) {
+        return "version";
+    }
+    return {};
+}
+
+// Extracts the single required positional argument for subparser, combining
+// any token parsed by argparse with tokens supplied after `--`.
+std::string require_single_positional(const argparse::ArgumentParser& subparser,
+                                      std::string_view action_name,
+                                      std::string_view arg_name,
+                                      const std::vector<std::string>& after_dd,
+                                      std::string_view label) {
+    std::vector<std::string> values;
+    if (subparser.is_used(arg_name)) {
+        values.push_back(subparser.get<std::string>(arg_name));
+    }
+    values.insert(values.end(), after_dd.begin(), after_dd.end());
+    if (values.size() != 1) {
+        throw std::invalid_argument("action '" + std::string(action_name) +
+                                    "' requires exactly 1 argument: <" +
+                                    std::string(label) + ">");
+    }
+    return std::move(values[0]);
+}
+
+// Maps a subcommand name in kActionSpecs to its ClientAction enum value.
+ClientAction action_from_name(std::string_view name) {
+    for (const auto& spec : kActionSpecs) {
+        if (spec.name == name) {
+            return spec.action;
+        }
+    }
+    throw std::invalid_argument(
+        "unknown action '" + std::string(name) +
+        "' (expected ping, list, upload, download, status, delete, version)");
 }
 
 // Loads client defaults from explicit_path if given, otherwise from
@@ -237,81 +335,43 @@ load_effective_defaults(const std::optional<std::string>& explicit_path,
     return ClientDefaults{};
 }
 
-// Throws std::invalid_argument if flags belonging to another action were
-// supplied alongside the selected action.
-void reject_unexpected_action_flags(ClientAction action,
-                                    const ParsedArgs& args) {
-    if (action != ClientAction::List &&
-        (args.limit.has_value() || args.cursor.has_value())) {
-        throw std::invalid_argument(
-            "--limit/--cursor are only valid with 'list'");
-    }
-    if (action != ClientAction::Upload &&
-        (args.remote_name.has_value() || args.pool_size.has_value())) {
-        throw std::invalid_argument(
-            "--name/--pool-size are only valid with 'upload'");
-    }
-    if (action != ClientAction::Download && args.out_path.has_value()) {
-        throw std::invalid_argument("--out is only valid with 'download'");
-    }
-}
-
-// Verifies that the action received exactly `expected` positional tokens
-// (including the action name itself).
-void require_positional_count(ClientAction action,
-                              const std::vector<std::string>& pos,
-                              std::size_t expected, std::string_view label) {
-    if (pos.size() != expected) {
-        if (expected == 1) {
-            throw std::invalid_argument(
-                "action '" + std::string(action_name(action)) +
-                "' requires exactly 1 argument: <" + std::string(label) + ">");
-        }
-        throw std::invalid_argument("action '" +
-                                    std::string(action_name(action)) +
-                                    "' takes no positional arguments");
-    }
-}
-
 } // namespace
 
 std::string client_usage() {
-    return "Usage:\n"
-           "  dfg-client [options] ping\n"
-           "  dfg-client [options] list [--limit N] [--cursor STR]\n"
-           "  dfg-client [options] upload <file> [--name REMOTE] [--pool-size "
-           "N]\n"
-           "  dfg-client [options] download <remote_file> [--out PATH]\n"
-           "  dfg-client [options] status <sha512_hex>\n"
-           "  dfg-client [options] delete <remote_file>\n"
-           "  dfg-client version\n"
-           "  dfg-client -h | --help\n"
-           "  dfg-client -v | --version\n"
-           "\n"
-           "Options (allowed before or after the action):\n"
-           "  -c, --config <path>          Defaults JSON file (default: "
-           "config/client.json if present)\n"
-           "      --host <host>            Head server host (overrides "
-           "config)\n"
-           "  -p, --port <port>            Head server port 1..65535 "
-           "(overrides config)\n"
-           "      --io-timeout-ms <ms>     I/O timeout in ms (overrides "
-           "config)\n"
-           "      --verify-timeout-ms <ms> Upload verification timeout in ms "
-           "(overrides config)\n"
-           "  -h, --help                   Show this help message and exit\n"
-           "  -v, --version                Show version information and exit\n"
-           "\n"
-           "Action options:\n"
-           "  list:     --limit <n>  --cursor <str>\n"
-           "  upload:   -n, --name <remote>  --pool-size <n> (0 = auto)\n"
-           "  download: -o, --out <path>\n";
+    ParsedArgs unused;
+    ClientParsers parsers;
+    configure_client_parsers(parsers, unused);
+
+    std::ostringstream out;
+    out << parsers.root.help().str()
+        << "\nOptions may appear before or after the action.\n"
+        << "Action options:\n"
+        << "  list:     --limit <N>  --cursor <STR>\n"
+        << "  upload:   -n, --name <REMOTE>  --pool-size <N> (0 = auto)\n"
+        << "  download: -o, --out <PATH>\n";
+    return out.str();
 }
 
 ClientCliResult parse_client_cli(int argc, char* const* argv,
                                  std::string_view default_config_path) {
     ClientCliResult result;
-    const ParsedArgs args = scan_args(argc, argv);
+    ParsedArgs args;
+    ClientParsers parsers;
+    configure_client_parsers(parsers, args);
+
+    std::vector<std::string> tokens;
+    std::vector<std::string> after_dd;
+    split_double_dash(argc, argv, tokens, after_dd);
+
+    try {
+        parsers.root.parse_args(tokens);
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::runtime_error& e) {
+        // Normalize argparse's std::runtime_error to std::invalid_argument.
+        throw std::invalid_argument(e.what());
+    }
+
     if (args.show_help) {
         result.show_help = true;
         return result;
@@ -321,30 +381,23 @@ ClientCliResult parse_client_cli(int argc, char* const* argv,
         return result;
     }
 
-    if (args.positionals.empty()) {
+    const std::string_view cmd = selected_subcommand(parsers);
+    if (cmd.empty()) {
         throw std::invalid_argument(
             "missing action (expected ping, list, upload, download, status, "
             "delete, version)");
     }
 
-    if (args.positionals[0] == "version") {
-        if (args.positionals.size() != 1) {
+    if (cmd == "version") {
+        if (!after_dd.empty()) {
             throw std::invalid_argument(
                 "action 'version' takes no positional arguments");
-        }
-        if (args.limit.has_value() || args.cursor.has_value() ||
-            args.remote_name.has_value() || args.pool_size.has_value() ||
-            args.out_path.has_value()) {
-            throw std::invalid_argument(
-                "action 'version' does not accept action-specific options");
         }
         result.show_version = true;
         return result;
     }
 
-    const ClientAction action = parse_action(args.positionals[0]);
-    reject_unexpected_action_flags(action, args);
-
+    const ClientAction action = action_from_name(cmd);
     const ClientDefaults defaults =
         load_effective_defaults(args.config_path, default_config_path);
 
@@ -369,15 +422,21 @@ ClientCliResult parse_client_cli(int argc, char* const* argv,
 
     switch (action) {
     case ClientAction::Ping:
-        require_positional_count(action, args.positionals, 1, "");
+        if (!after_dd.empty()) {
+            throw std::invalid_argument(
+                "action 'ping' takes no positional arguments");
+        }
         break;
     case ClientAction::List:
-        require_positional_count(action, args.positionals, 1, "");
+        if (!after_dd.empty()) {
+            throw std::invalid_argument(
+                "action 'list' takes no positional arguments");
+        }
         cfg.cursor = args.cursor.value_or("");
         break;
     case ClientAction::Upload:
-        require_positional_count(action, args.positionals, 2, "file");
-        cfg.file = args.positionals[1];
+        cfg.file = require_single_positional(parsers.upload, "upload", "file",
+                                             after_dd, "file");
         if (cfg.file.empty()) {
             throw std::invalid_argument("upload <file> cannot be empty");
         }
@@ -388,8 +447,9 @@ ClientCliResult parse_client_cli(int argc, char* const* argv,
         }
         break;
     case ClientAction::Download:
-        require_positional_count(action, args.positionals, 2, "remote_file");
-        cfg.file = args.positionals[1];
+        cfg.file =
+            require_single_positional(parsers.download, "download",
+                                      "remote_file", after_dd, "remote_file");
         if (cfg.file.empty()) {
             throw std::invalid_argument(
                 "download <remote_file> cannot be empty");
@@ -400,8 +460,8 @@ ClientCliResult parse_client_cli(int argc, char* const* argv,
         }
         break;
     case ClientAction::Status: {
-        require_positional_count(action, args.positionals, 2, "sha512_hex");
-        cfg.file = args.positionals[1];
+        cfg.file = require_single_positional(
+            parsers.status, "status", "sha512_hex", after_dd, "sha512_hex");
         const auto hash = dfg::crypto::hex_to_sha512(cfg.file);
         if (!hash.has_value()) {
             throw std::invalid_argument(
@@ -411,8 +471,8 @@ ClientCliResult parse_client_cli(int argc, char* const* argv,
         break;
     }
     case ClientAction::Delete:
-        require_positional_count(action, args.positionals, 2, "remote_file");
-        cfg.file = args.positionals[1];
+        cfg.file = require_single_positional(
+            parsers.del, "delete", "remote_file", after_dd, "remote_file");
         if (cfg.file.empty()) {
             throw std::invalid_argument("delete <remote_file> cannot be empty");
         }

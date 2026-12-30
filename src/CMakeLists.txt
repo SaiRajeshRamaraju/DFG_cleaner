@@ -30,6 +30,11 @@ add_library(dfg_config STATIC
 target_include_directories(dfg_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(dfg_config PRIVATE -Wall -Wextra)
 
+add_library(dfg_argparse INTERFACE)
+target_include_directories(dfg_argparse SYSTEM INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+)
+
 add_library(dfg_crypto STATIC
     utils/crypto/sha256.cpp
 )
@@ -122,7 +127,7 @@ if(DFG_BUILD_CLIENT)
         client/cli/client_cli.cpp
         client/main.cpp
     )
-    target_link_libraries(dfg-client PRIVATE dfg_client_lib dfg_config)
+    target_link_libraries(dfg-client PRIVATE dfg_client_lib dfg_config dfg_argparse)
     target_compile_options(dfg-client PRIVATE -Wall -Wextra)
 endif()
 
@@ -181,7 +186,7 @@ if(DFG_BUILD_TESTS AND DFG_BUILD_HEAD_SERVER AND DFG_BUILD_CHUNK_SERVER AND DFG_
         client/cli/client_config.cpp
         client/cli/client_cli.cpp
     )
-    target_link_libraries(config_test PRIVATE dfg_config dfg_net dfg_crypto)
+    target_link_libraries(config_test PRIVATE dfg_config dfg_argparse dfg_net dfg_crypto)
     target_compile_definitions(config_test PRIVATE
         DFG_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../config"
     )
