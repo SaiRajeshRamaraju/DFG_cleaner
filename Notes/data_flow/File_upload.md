@@ -642,16 +642,16 @@ This section documents the concrete implementation in `src/`.
 | CMake Target | Plane / Role | Primary Files | Responsibility |
 |---|---|---|---|
 | `dfg_crypto` | Shared lib | `src/utils/sha256.{hpp,cpp}` | RAII OpenSSL `IncrementalHasher`, SHA-256 (chunks) and SHA-512 (whole-file), hex codecs |
-| `dfg_net` | Shared lib | `src/network/socket.{hpp,cpp}`, `src/network/socket_io.{hpp,cpp}`, `src/network/rpc.{hpp,cpp}` | Move-only RAII `Socket`, `PipePair`, `TcpStream`, `TcpListener`, `TcpConnector`, zero-copy `splice_to_replicas()` (`pipe2`/`splice`/`tee`), `sendfile_all()`, big-endian framed RPC codec |
-| `dfg_storage` | Data plane lib | `src/server/chunk_server/chunk_store.{hpp,cpp}` | `IChunkStore` / `IChunkWriteSession` interfaces + `FileChunkStore` (Option A layout) |
-| `dfg_data_plane` | Data plane lib | `src/server/chunk_server/chunk_server.{hpp,cpp}` | `ChunkServer` bounded worker pool handling `CHUNK_REPLICATION`, `DOWNLOAD_CHUNK` (`sendfile`), `REPAIR_CHUNK`, `DELETE_CHUNK`, `PING` |
-| `dfg_metadata` | Control plane lib | `src/server/head_server/metadata_store.{hpp,cpp}` | `IMetadataStore`, `IMetadataSync`, `InMemoryMetadataStore` (atomic state transitions, dedup aliases, leases, pagination) |
-| `dfg_control_plane` | Control plane lib | `src/server/head_server/head_server.{hpp,cpp}` | `HeadServer` non-blocking `epoll` loop, bounded `splice()`/`tee()` forwarding pool, bounded async SHA-512 verification pool |
+| `dfg_net` | Shared lib | `src/network/socket.{hpp,cpp}`, `src/network/tcp_transport.{hpp,cpp}`, `src/network/tcp_endpoints.cpp`, `src/network/zero_copy.{hpp,cpp}`, `src/network/rpc_types.hpp`, `src/network/rpc_codec.{hpp,cpp}`, `src/network/rpc_codec_data.cpp`, `src/network/rpc_frame.{hpp,cpp}`, `src/network/heartbeat_client.{hpp,cpp}` | Move-only RAII `Socket`, `PipePair`, `TcpStream`, `TcpListener`, `TcpConnector`, zero-copy `splice_to_replicas()` (`pipe2`/`splice`/`tee`), `sendfile_all()`, big-endian framed RPC codec, and reusable generic `HeartbeatClient` thread |
+| `dfg_storage` | Data plane lib | `src/server/chunk_server/chunk_store.{hpp,cpp}`, `src/server/chunk_server/chunk_store_fs.{hpp,cpp}` | `IChunkStore` / `IChunkWriteSession` interfaces + `FileChunkStore` (Option A layout) |
+| `dfg_data_plane` | Data plane lib | `src/server/chunk_server/chunk_server.{hpp,cpp}`, `src/server/chunk_server/chunk_rpc_handlers.{hpp,cpp}` | `ChunkServer` bounded worker pool handling `CHUNK_REPLICATION`, `DOWNLOAD_CHUNK` (`sendfile`), `REPAIR_CHUNK`, `DELETE_CHUNK`, `PING` |
+| `dfg_metadata` | Control plane lib | `src/server/head_server/metadata_types.hpp`, `src/server/head_server/in_memory_metadata_store.{hpp,cpp}`, `src/server/head_server/in_memory_metadata_queries.cpp` | `IMetadataStore`, `IMetadataSync`, `InMemoryMetadataStore` (atomic state transitions, dedup aliases, leases, pagination) |
+| `dfg_control_plane` | Control plane lib | `src/server/head_server/head_server.{hpp,cpp}`, `src/server/head_server/control_rpc_handler.{hpp,cpp}`, `src/server/head_server/upload_forwarder.{hpp,cpp}`, `src/server/head_server/file_verifier.{hpp,cpp}` | `HeadServer` non-blocking `epoll` loop, bounded `splice()`/`tee()` forwarding pool, bounded async SHA-512 verification pool |
 | `dfg_client_lib` | Shared client lib | `src/client/connection.{hpp,cpp}` | `DfgClient` end-to-end upload pool, download verifier, listing, status, deletion |
 
-Executable targets are split per plane and gated by CMake `option()` flags (`DFG_BUILD_HEAD_SERVER`, `DFG_BUILD_CHUNK_SERVER`, `DFG_BUILD_CLIENT`, all `ON` by default): `dfg-head-server` (`src/server/head_server/main.cpp`), `dfg-chunk-server` (`src/server/chunk_server/main.cpp`), and `dfg-client` (`src/client/main.cpp`). Shared startup/signal/logging helpers live in `src/server/include/server_lifecycle.hpp`. See `agent.md` for architecture rules.
+Executable targets are split per plane and gated by CMake `option()` flags (`DFG_BUILD_HEAD_SERVER`, `DFG_BUILD_CHUNK_SERVER`, `DFG_BUILD_CLIENT`, all `ON` by default): `dfg-head-server` (`src/server/head_server/main.cpp`), `dfg-chunk-server` (`src/server/chunk_server/main.cpp`), and `dfg-client` (`src/client/main.cpp`). Shared startup/signal/logging helpers live in `src/server/include/server_lifecycle.hpp`.
 
-### 17.2 Binary RPC wire envelope (`src/network/rpc.hpp`)
+### 17.2 Binary RPC wire envelope (`src/network/rpc_types.hpp`)
 
 All multi-byte integers are encoded in **big-endian (network byte order)**.
 
@@ -672,6 +672,7 @@ Key opcode assignments:
 |---|---|---|---|
 | `0x00` / `0x01` | `PING` / `PONG` | Any | Liveness check |
 | `0x02` / `0x03` | `GET_SERVER_CONFIG` / `SERVER_CONFIG_RESP` | Client ↔ Head | Fetch server-owned chunk size (`16 MiB <= 1 GiB`, `64 MiB > 1 GiB`), manifest batch size, and parallel connection cap before single-pass hashing |
+| `0x04` / `0x05` | `HEARTBEAT` / `HEARTBEAT_ACK` | Node ↔ Head / LB | Generic liveness-only heartbeat (`node_id` -> `registered`, `next_interval_ms`) driven by `dfg::net::HeartbeatClient`; `registered=false` triggers immediate re-registration |
 | `0x10` / `0x11` | `REGISTER_UPLOAD` / `REGISTER_UPLOAD_ACK` | Client ↔ Head | Reserve filename, elect single uploader per SHA-512, or attach dedup/waiting alias |
 | `0x12` / `0x13` | `GET_METADATA` / `METADATA_RESP` | Client ↔ Head | Lookup committed file chunks and replica endpoints |
 | `0x14` / `0x15` | `REGISTER_MANIFEST_PART` / `REGISTER_MANIFEST_PART_ACK` | Client ↔ Head | Out-of-order, idempotent SHA-256 manifest batches |

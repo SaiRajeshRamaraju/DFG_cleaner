@@ -2,7 +2,7 @@
 
 All multi-byte integers are encoded in **big-endian (network byte order)**. Strings are length-prefixed as `uint32_t length + raw bytes`.
 
-Source of truth: [rpc.hpp](../../src/network/rpc.hpp) / [rpc.cpp](../../src/network/rpc.cpp).
+Source of truth: [rpc_types.hpp](../../src/network/rpc_types.hpp) / [rpc_codec.cpp](../../src/network/rpc_codec.cpp) / [rpc_codec_data.cpp](../../src/network/rpc_codec_data.cpp) / [rpc_frame.cpp](../../src/network/rpc_frame.cpp).
 
 ---
 
@@ -34,6 +34,8 @@ Default limits:
 | **`PONG`** | `0x01` | Either → Caller | None (`payload_len = 0`) | Immediate acknowledgment of `PING`. |
 | **`GET_SERVER_CONFIG`** | `0x02` | Client → Head Server | `file_size_bytes` (`u64` optional size hint) | Queries server-owned upload parameters before single-pass file hashing. |
 | **`SERVER_CONFIG_RESP`** | `0x03` | Head Server → Client | `chunk_size_bytes` (`u64`) + `max_manifest_batch_size` (`u32`) + `max_parallel_connections` (`u32`) + `max_chunk_size_bytes` (`u64`) | Returns server-selected chunk size (`16 MiB` for `<= 1 GiB`, `64 MiB` for `> 1 GiB`, or explicit override) and limits. |
+| **`HEARTBEAT`** | `0x04` | Node → Head / LB | `node_id` (string) | Liveness-only heartbeat sent by the shared `HeartbeatClient` thread (e.g. chunk server to head, or future head to LB/cluster). |
+| **`HEARTBEAT_ACK`** | `0x05` | Head / LB → Node | `registered` (`u8` bool) + `next_interval_ms` (`u32`) | Confirms node liveness and cadence; `registered=false` tells the sender to re-register immediately (e.g. after target restart). |
 | **`REGISTER_UPLOAD`** | `0x10` | Client → Head Server | `file_name` (string) + `file_size_bytes` (`u64`) + `file_hash` (64B SHA-512) + `chunk_count` (`u64`) + `chunk_size_bytes` (`u64`) + `file_hash_algo` (`u8`) + `chunk_hash_algo` (`u8`) | Reserves filename globally, elects a single active uploader per SHA-512, or attaches a dedup/waiting alias. |
 | **`REGISTER_UPLOAD_ACK`** | `0x11` | Head Server → Client | `outcome` (`u8`: `RegisterOutcome`) + `state` (`u8`: `ContentState`) + `file_hash` (64B) + `assigned_head_id` (string) + `chunk_size_bytes` (`u64`) + `chunk_count` (`u64`) | Confirms registration, resume, committed dedup link, or waiting alias state. |
 | **`GET_METADATA`** | `0x12` | Client → Head Server | `file_name` (string) | Requests chunk map and replica endpoints for a **committed** file. |
