@@ -15,12 +15,16 @@ using namespace dfg::protocol;
 
 constexpr std::size_t kStreamBufSize = 65536;
 
+// Result of draining a fixed-length stream into an optional write session.
 enum class StreamWriteStatus {
     Ok,
     StreamError,
     WriterError
 };
 
+// Reads exactly total_len bytes from stream, continuing to drain even if
+// writer is null or fails to append. Returns StreamError on recv failure,
+// WriterError if writer is null or append() fails, else Ok.
 StreamWriteStatus
 stream_exact_to_writer(dfg::net::TcpStream& stream, uint64_t total_len,
                        dfg::storage::IChunkWriteSession* writer,
@@ -41,6 +45,8 @@ stream_exact_to_writer(dfg::net::TcpStream& stream, uint64_t total_len,
     return writer_ok ? StreamWriteStatus::Ok : StreamWriteStatus::WriterError;
 }
 
+// Maps outcome to CHUNK_ACCEPTED, CHUNK_ALREADY_PRESENT, or ERROR_RESP.
+// Returns false if sending fails or outcome.status is unknown.
 bool send_chunk_write_response(dfg::net::TcpStream& stream,
                                const Sha512Digest& file_hash,
                                uint64_t chunk_index,

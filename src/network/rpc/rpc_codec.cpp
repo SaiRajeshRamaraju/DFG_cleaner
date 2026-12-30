@@ -7,30 +7,36 @@
 namespace dfg::protocol {
 namespace {
 
+// Returns true if v matches a defined HashAlgorithm enumerator.
 bool is_valid_hash_algo(uint8_t v) noexcept {
     return v == static_cast<uint8_t>(HashAlgorithm::Sha256) ||
            v == static_cast<uint8_t>(HashAlgorithm::Sha512);
 }
 
+// Returns true if v is within the defined ContentState range.
 bool is_valid_content_state(uint8_t v) noexcept {
     return v >= static_cast<uint8_t>(ContentState::RegisteringManifest) &&
            v <= static_cast<uint8_t>(ContentState::Deleted);
 }
 
+// Returns true if v is within the defined RegisterOutcome range.
 bool is_valid_register_outcome(uint8_t v) noexcept {
     return v >= static_cast<uint8_t>(RegisterOutcome::Created) &&
            v <= static_cast<uint8_t>(RegisterOutcome::WaitingForContent);
 }
 
+// Returns true if v is within the defined ErrorCode range.
 bool is_valid_error_code(uint16_t v) noexcept {
     return v <= static_cast<uint16_t>(ErrorCode::InternalError);
 }
 
+// Writes a 16-bit integer to dst[0..2) in big-endian order.
 void put_u16_be(uint8_t* dst, uint16_t v) noexcept {
     dst[0] = static_cast<uint8_t>((v >> 8) & 0xFF);
     dst[1] = static_cast<uint8_t>(v & 0xFF);
 }
 
+// Writes a 32-bit integer to dst[0..4) in big-endian order.
 void put_u32_be(uint8_t* dst, uint32_t v) noexcept {
     dst[0] = static_cast<uint8_t>((v >> 24) & 0xFF);
     dst[1] = static_cast<uint8_t>((v >> 16) & 0xFF);
@@ -38,11 +44,13 @@ void put_u32_be(uint8_t* dst, uint32_t v) noexcept {
     dst[3] = static_cast<uint8_t>(v & 0xFF);
 }
 
+// Reads a 16-bit big-endian integer from src[0..2).
 uint16_t get_u16_be(const uint8_t* src) noexcept {
     return static_cast<uint16_t>((static_cast<uint16_t>(src[0]) << 8) |
                                  static_cast<uint16_t>(src[1]));
 }
 
+// Reads a 32-bit big-endian integer from src[0..4).
 uint32_t get_u32_be(const uint8_t* src) noexcept {
     return (static_cast<uint32_t>(src[0]) << 24) |
            (static_cast<uint32_t>(src[1]) << 16) |

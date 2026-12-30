@@ -37,6 +37,7 @@ constexpr std::size_t CHUNK_REPLICATION_PREFIX_SIZE =
     sizeof(uint64_t); // 120 bytes
 constexpr std::size_t DOWNLOAD_RESP_PREFIX_SIZE = sizeof(uint64_t);
 
+// Wire message type identifiers stored in MessageHeader::msg_type.
 enum class MsgType : uint8_t {
     PING = 0x00,
     PONG = 0x01,
@@ -82,6 +83,7 @@ enum class MsgType : uint8_t {
     ERROR_RESP = 0xFF
 };
 
+// Lifecycle state of a content object tracked by metadata/head servers.
 enum class ContentState : uint8_t {
     RegisteringManifest = 1,
     ReadyForUpload = 2,
@@ -95,6 +97,7 @@ enum class ContentState : uint8_t {
     Deleted = 10
 };
 
+// Deduplication or session outcome returned by REGISTER_UPLOAD.
 enum class RegisterOutcome : uint8_t {
     Created = 1,
     Resumed = 2,
@@ -102,6 +105,7 @@ enum class RegisterOutcome : uint8_t {
     WaitingForContent = 4
 };
 
+// Application-level error codes carried in ErrorPayload.
 enum class ErrorCode : uint16_t {
     Ok = 0,
     InvalidFrame = 1,
@@ -118,6 +122,7 @@ enum class ErrorCode : uint16_t {
     InternalError = 12
 };
 
+// Fixed 16-byte big-endian RPC frame header preceding every payload.
 struct MessageHeader {
     uint32_t magic = DFG_MAGIC;
     uint8_t version = DFG_PROTOCOL_VERSION;
@@ -126,15 +131,18 @@ struct MessageHeader {
     uint64_t payload_len = 0;
 };
 
+// Error response body for ERROR_RESP and error status messages.
 struct ErrorPayload {
     ErrorCode code = ErrorCode::InternalError;
     std::string message;
 };
 
+// Requests server upload sizing and concurrency parameters for a file size.
 struct GetServerConfigRequest {
     uint64_t file_size_bytes = 0;
 };
 
+// Server-recommended chunking and manifest batching parameters.
 struct ServerConfigResponse {
     uint64_t chunk_size_bytes = SMALL_CHUNK_SIZE;
     uint32_t max_manifest_batch_size = DEFAULT_MANIFEST_BATCH_SIZE;
@@ -142,32 +150,38 @@ struct ServerConfigResponse {
     uint64_t max_chunk_size_bytes = MAX_CHUNK_PAYLOAD_LEN;
 };
 
+// Periodic liveness report identifying the sending node.
 struct HeartbeatRequest {
     std::string node_id;
 };
 
+// Heartbeat acknowledgement and suggested next interval in milliseconds.
 struct HeartbeatResponse {
     bool registered = false;
     uint32_t next_interval_ms = 0;
 };
 
+// Network identity and reachable host:port of a cluster node.
 struct NodeEndpoint {
     std::string node_id;
     std::string host;
     uint16_t port = 0;
 };
 
+// Announces a node's ID and reachable host:port.
 struct RegisterNodeRequest {
     std::string node_id;
     std::string host;
     uint16_t port = 0;
 };
 
+// Acknowledgement indicating whether node registration succeeded.
 struct RegisterNodeResponse {
     bool accepted = false;
     std::string node_id;
 };
 
+// Initiates or resumes an upload session with full-file identity.
 struct RegisterUploadRequest {
     std::string file_name;
     uint64_t file_size_bytes = 0;
@@ -178,6 +192,7 @@ struct RegisterUploadRequest {
     HashAlgorithm chunk_hash_algo = HashAlgorithm::Sha256;
 };
 
+// Outcome, assigned head, and chunking parameters for an upload.
 struct RegisterUploadResponse {
     RegisterOutcome outcome = RegisterOutcome::Created;
     ContentState state = ContentState::RegisteringManifest;
@@ -187,22 +202,26 @@ struct RegisterUploadResponse {
     uint64_t chunk_count = 0;
 };
 
+// Submits a contiguous batch of per-chunk SHA-256 digests.
 struct RegisterManifestPartRequest {
     Sha512Digest file_hash{};
     uint64_t start_chunk_index = 0;
     std::vector<Sha256Digest> chunk_hashes;
 };
 
+// Progress counters after storing a manifest batch.
 struct RegisterManifestPartResponse {
     Sha512Digest file_hash{};
     uint64_t registered_count = 0;
     uint64_t total_chunk_count = 0;
 };
 
+// Requests finalization of a content object's chunk manifest.
 struct FinalizeManifestRequest {
     Sha512Digest file_hash{};
 };
 
+// Post-finalization state and total chunk count.
 struct FinalizeManifestResponse {
     Sha512Digest file_hash{};
     ContentState state = ContentState::ReadyForUpload;
@@ -217,6 +236,7 @@ struct UploadChunkPrefix {
     uint64_t chunk_size = 0;
 };
 
+// Confirms a chunk upload and the number of replicas that accepted it.
 struct UploadAckResponse {
     Sha512Digest file_hash{};
     uint64_t chunk_index = 0;
@@ -232,17 +252,20 @@ struct ChunkReplicationPrefix {
     uint64_t chunk_size = 0;
 };
 
+// Replica acknowledgement carrying the SHA-256 verified on receipt.
 struct ChunkAckPayload {
     Sha512Digest file_hash{};
     uint64_t chunk_index = 0;
     Sha256Digest verified_sha256{};
 };
 
+// Requests raw bytes of a chunk by content hash and index.
 struct DownloadChunkRequest {
     Sha512Digest file_hash{};
     uint64_t chunk_index = 0;
 };
 
+// Requests a node to repair a chunk from the specified source endpoint.
 struct RepairChunkRequest {
     Sha512Digest file_hash{};
     uint64_t chunk_index = 0;
@@ -252,20 +275,24 @@ struct RepairChunkRequest {
     uint16_t source_port = 0;
 };
 
+// Requests deletion of a single stored chunk.
 struct DeleteChunkRequest {
     Sha512Digest file_hash{};
     uint64_t chunk_index = 0;
 };
 
+// Contiguous range [start, start + count) of chunk indices.
 struct ChunkRange {
     uint64_t start = 0;
     uint64_t count = 0;
 };
 
+// Queries upload progress and missing ranges for a content hash.
 struct GetUploadStatusRequest {
     Sha512Digest file_hash{};
 };
 
+// Current upload state plus missing manifest and chunk ranges.
 struct UploadStatusResponse {
     Sha512Digest file_hash{};
     ContentState state = ContentState::RegisteringManifest;
@@ -276,19 +303,23 @@ struct UploadStatusResponse {
     std::string message;
 };
 
+// Requests completion/verification of an uploaded file.
 struct CompleteUploadRequest {
     Sha512Digest file_hash{};
 };
 
+// Current content state after requesting upload completion.
 struct CompleteUploadResponse {
     Sha512Digest file_hash{};
     ContentState state = ContentState::Verifying;
 };
 
+// Requests file metadata and chunk replica locations by file name.
 struct GetMetadataRequest {
     std::string file_name;
 };
 
+// Expected digest, size, and hosting replicas for a single chunk.
 struct ChunkLocationInfo {
     uint64_t chunk_index = 0;
     uint64_t expected_size = 0;
@@ -296,6 +327,7 @@ struct ChunkLocationInfo {
     std::vector<NodeEndpoint> replicas;
 };
 
+// File descriptor and per-chunk replica map returned by GET_METADATA.
 struct MetadataResponse {
     std::string file_name;
     Sha512Digest file_hash{};
@@ -304,26 +336,31 @@ struct MetadataResponse {
     std::vector<ChunkLocationInfo> chunks;
 };
 
+// Paginated file-listing query using an opaque cursor.
 struct ListFilesRequest {
     uint32_t limit = 40;
     std::string cursor;
 };
 
+// Summary entry returned inside ListFilesResponse.
 struct FileSummary {
     std::string file_name;
     Sha512Digest file_hash{};
     uint64_t file_size_bytes = 0;
 };
 
+// Page of file summaries and cursor for the next page (empty if done).
 struct ListFilesResponse {
     std::vector<FileSummary> files;
     std::string next_cursor;
 };
 
+// Requests deletion of a file by name.
 struct DeleteFileRequest {
     std::string file_name;
 };
 
+// Deletion result indicating whether the file is eligible for GC.
 struct DeleteFileResponse {
     std::string file_name;
     bool gc_eligible = false;

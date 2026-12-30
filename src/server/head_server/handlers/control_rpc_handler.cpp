@@ -7,6 +7,7 @@ namespace {
 
 using namespace dfg::protocol;
 
+// Builds a ControlRpcResult containing an encoded ErrorPayload.
 ControlRpcResult make_error(MsgType msg_type, ErrorCode code,
                             const std::string& message) {
     return {msg_type, encode(ErrorPayload{code, message})};

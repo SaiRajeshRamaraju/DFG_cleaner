@@ -18,6 +18,7 @@
 
 namespace dfg::cluster_server {
 
+// Listener, worker-pool, limit, timeout, and head heartbeat settings.
 struct ChunkServerConfig {
     std::string bind_host = "0.0.0.0";
     uint16_t port = 0;
@@ -38,23 +39,43 @@ struct ChunkServerConfig {
 // RPC mechanics live in chunk_rpc_handlers.{hpp,cpp}.
 class ChunkServer {
 public:
+    // Stores config and a non-owning store reference that must outlive server.
     ChunkServer(ChunkServerConfig config, dfg::storage::IChunkStore& store);
+
+    // Stops and joins background threads before releasing resources.
     ~ChunkServer();
 
     ChunkServer(const ChunkServer&) = delete;
     ChunkServer& operator=(const ChunkServer&) = delete;
 
+    // Idempotently binds the listener, starts worker/accept threads, and
+    // optionally starts head heartbeats. Rolls back and throws on failure.
     void start();
+
+    // Signals heartbeat, accept, and worker loops to shut down; idempotent.
     void stop() noexcept;
+
+    // Joins heartbeat, accept, and worker threads and closes listener/wakeup.
     void wait();
 
+    // Returns the bound TCP port (0 before start() binds the listener).
     [[nodiscard]] uint16_t port() const noexcept { return bound_port_; }
+
+    // Returns true while the server is marked running.
     [[nodiscard]] bool is_running() const noexcept { return running_.load(); }
 
 private:
+    // Polls listener and wakeup fds, queueing connections or sending
+    // ServerBusy when pending_queue_ is full.
     void accept_loop();
+
+    // Pops connections from pending_queue_ under queue_mutex_ until stopped.
     void worker_loop();
+
+    // Serves framed data-plane RPCs until EOF, timeout, error, or shutdown.
     void handle_connection(dfg::net::TcpStream stream);
+
+    // Sends REGISTER_NODE to host:port; returns true if accepted.
     bool register_with_head(const std::string& host, uint16_t port,
                             int timeout_ms) const;
 

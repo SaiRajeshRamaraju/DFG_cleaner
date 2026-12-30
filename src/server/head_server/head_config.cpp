@@ -13,6 +13,9 @@
 namespace dfg::head_server {
 namespace {
 
+// Parses optional chunk_servers entries (objects or "[id=]host:port"
+// strings). Empty node_id defaults to "host:port". Throws
+// std::invalid_argument on malformed entries or port 0.
 std::vector<dfg::metadata::NodeEndpoint>
 parse_initial_chunk_servers(const dfg::config::JsonValue& root) {
     std::vector<dfg::metadata::NodeEndpoint> servers;

@@ -19,6 +19,7 @@ using namespace dfg::protocol;
 constexpr int kMaxEpollEvents = 1024;
 constexpr std::size_t kReadScratchSize = 65536;
 
+// Writes 1 to eventfd fd to wake epoll_wait; no-op if fd < 0.
 void signal_eventfd(int fd) noexcept {
     if (fd < 0)
         return;
@@ -27,12 +28,14 @@ void signal_eventfd(int fd) noexcept {
     (void)ignored;
 }
 
+// Reads all pending counter values from non-blocking eventfd fd.
 void drain_eventfd(int fd) noexcept {
     uint64_t val = 0;
     while (::read(fd, &val, sizeof(val)) > 0) {
     }
 }
 
+// Extracts the subset of HeadServerConfig needed by ControlRpcHandler.
 ControlRpcConfig make_rpc_config(const HeadServerConfig& cfg) {
     return ControlRpcConfig{cfg.head_id,
                             cfg.chunk_size_bytes,

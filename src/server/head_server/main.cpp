@@ -16,6 +16,9 @@
 // server/include/server_lifecycle.hpp (never pull dfg_storage / dfg_data_plane
 // headers into this binary).
 
+// Handles --version/-v, installs signal handlers, loads JSON config,
+// registers initial chunk servers in InMemoryMetadataStore, starts
+// HeadServer, and waits for shutdown. Returns EXIT_FAILURE on errors.
 int main(int argc, char** argv) {
     if (dfg::server_common::is_version_flag(argc, argv)) {
         std::cout << dfg::version::format_component_version(

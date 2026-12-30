@@ -7,6 +7,7 @@
 namespace dfg::protocol {
 namespace {
 
+// Returns true if v is within the defined ContentState range.
 bool is_valid_content_state(uint8_t v) noexcept {
     return v >= static_cast<uint8_t>(ContentState::RegisteringManifest) &&
            v <= static_cast<uint8_t>(ContentState::Deleted);

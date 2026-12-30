@@ -15,6 +15,8 @@
 // server/include/server_lifecycle.hpp (never pull dfg_metadata /
 // dfg_control_plane headers into this binary).
 
+// Loads config (argv[1] or config/chunk_server.json), runs ChunkServer until
+// signaled, and returns EXIT_SUCCESS or EXIT_FAILURE. Supports --version.
 int main(int argc, char** argv) {
     if (dfg::server_common::is_version_flag(argc, argv)) {
         std::cout << dfg::version::format_component_version(

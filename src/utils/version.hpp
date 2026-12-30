@@ -23,6 +23,7 @@ constexpr int CHUNK_SERVER_MINOR = 1;
 constexpr int CHUNK_SERVER_PATCH = 0;
 constexpr std::string_view CHUNK_SERVER_VERSION = "0.1.0";
 
+// Formats a component label as "<component> <version> (protocol v<n>)".
 inline std::string format_component_version(std::string_view component,
                                             std::string_view version,
                                             uint8_t protocol_version) {

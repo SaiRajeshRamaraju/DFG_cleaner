@@ -29,10 +29,13 @@ namespace dfg::server_common {
 
 inline volatile std::sig_atomic_t g_stop_requested = 0;
 
+// Async-signal-safe handler that sets g_stop_requested to stop the server.
 inline void handle_termination_signal(int) noexcept {
     g_stop_requested = 1;
 }
 
+// Resets g_stop_requested, ignores SIGPIPE so disconnects return EPIPE, and
+// installs handle_termination_signal for SIGINT and SIGTERM.
 inline void install_signal_handlers() noexcept {
     g_stop_requested = 0;
 
@@ -52,14 +55,17 @@ inline void install_signal_handlers() noexcept {
     ::sigaction(SIGTERM, &term_action, nullptr);
 }
 
+// Writes "[<component>] <message>\n" to stderr.
 inline void log_info(std::string_view component, std::string_view message) {
     std::cerr << "[" << component << "] " << message << "\n";
 }
 
+// Writes "[<component>] error: <message>\n" to stderr.
 inline void log_error(std::string_view component, std::string_view message) {
     std::cerr << "[" << component << "] error: " << message << "\n";
 }
 
+// Returns true if argv holds a single "--version" or "-v" flag.
 inline bool is_version_flag(int argc, char* const* argv) noexcept {
     if (argc != 2 || !argv || !argv[1]) {
         return false;
@@ -68,6 +74,8 @@ inline bool is_version_flag(int argc, char* const* argv) noexcept {
     return arg == "--version" || arg == "-v";
 }
 
+// Validates port_int is in [0, 65535] and casts it to uint16_t.
+// Throws std::invalid_argument if out of range.
 inline uint16_t validate_port(int port_int) {
     if (port_int < 0 || port_int > 65535) {
         throw std::invalid_argument("invalid port: " +
@@ -76,6 +84,8 @@ inline uint16_t validate_port(int port_int) {
     return static_cast<uint16_t>(port_int);
 }
 
+// Sleeps until a termination signal or server exit, then stops and waits
+// on the server.
 template <typename ServerT> void wait_until_signal(ServerT& server) {
     while (!g_stop_requested && server.is_running()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));

@@ -13,6 +13,7 @@
 namespace dfg::net {
 namespace {
 
+// Drains up to bytes from a pipe read fd to keep tee() offsets aligned.
 void discard_pipe_bytes(int pipe_read_fd, std::size_t bytes) noexcept {
     char scratch[8192];
     while (bytes > 0) {
@@ -28,6 +29,7 @@ void discard_pipe_bytes(int pipe_read_fd, std::size_t bytes) noexcept {
     }
 }
 
+// Marks replica idx failed and discards its undelivered pipe bytes.
 void retire_replica(std::size_t idx, SpliceFanoutResult& result,
                     std::vector<PipePair>& pipes,
                     std::vector<std::size_t>& pending) noexcept {
@@ -36,6 +38,9 @@ void retire_replica(std::size_t idx, SpliceFanoutResult& result,
     pending[idx] = 0;
 }
 
+// Splices pending bytes from each replica pipe into dst_fds, retiring
+// replicas that error, hang up, or exceed progress_timeout_ms without
+// progress. Always returns true once every pipe is drained or retired.
 bool drain_replica_pipes(const std::vector<int>& dst_fds,
                          std::vector<PipePair>& pipes,
                          std::vector<std::size_t>& pending,

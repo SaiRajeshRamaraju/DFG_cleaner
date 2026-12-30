@@ -12,10 +12,14 @@ namespace {
 
 constexpr int kMaxJsonDepth = 64;
 
+// Recursive-descent parser for the RFC 8259 JSON subset with depth limit.
 class JsonParser {
 public:
+    // Creates a parser over input; input must outlive this JsonParser.
     explicit JsonParser(std::string_view input) noexcept : input_(input) {}
 
+    // Parses a single root value and rejects trailing non-whitespace tokens.
+    // Throws std::runtime_error with line/column on any parse error.
     JsonValue parse() {
         skip_ws();
         JsonValue root = parse_value(0);
@@ -27,16 +31,20 @@ public:
     }
 
 private:
+    // Throws std::runtime_error formatted with 1-based line and col.
     [[noreturn]] void fail(const std::string& msg) const {
         throw std::runtime_error("JSON parse error at line " +
                                  std::to_string(line_) + ", col " +
                                  std::to_string(col_) + ": " + msg);
     }
 
+    // Returns the current byte without advancing, or '\0' at end of input.
     char peek() const noexcept {
         return (pos_ < input_.size()) ? input_[pos_] : '\0';
     }
 
+    // Consumes and returns the current byte, updating line_ and col_.
+    // Precondition: pos_ < input_.size().
     char advance() noexcept {
         const char c = input_[pos_++];
         if (c == '\n') {
@@ -48,6 +56,7 @@ private:
         return c;
     }
 
+    // Advances past JSON whitespace bytes (space, tab, CR, LF).
     void skip_ws() noexcept {
         while (pos_ < input_.size()) {
             const unsigned char c = static_cast<unsigned char>(input_[pos_]);
@@ -59,6 +68,8 @@ private:
         }
     }
 
+    // Consumes lit and returns true if it matches at pos_; leaves pos_
+    // unchanged otherwise.
     bool consume_literal(std::string_view lit) {
         if (input_.substr(pos_, lit.size()) != lit)
             return false;
@@ -67,6 +78,7 @@ private:
         return true;
     }
 
+    // Encodes Unicode code point cp as UTF-8 bytes appended to out.
     void append_utf8(std::string& out, uint32_t cp) {
         if (cp <= 0x7F) {
             out.push_back(static_cast<char>(cp));
@@ -85,6 +97,8 @@ private:
         }
     }
 
+    // Parses four hex digits for a \u escape and returns the 16-bit value.
+    // Throws via fail() on truncation or non-hex digits.
     uint32_t parse_hex4() {
         if (pos_ + 4 > input_.size())
             fail("incomplete \\u escape");
@@ -104,6 +118,8 @@ private:
         return v;
     }
 
+    // Parses a quoted JSON string, decoding escapes and UTF-16 surrogate
+    // pairs into UTF-8. Rejects unescaped control chars and lone surrogates.
     std::string parse_string() {
         if (peek() != '"')
             fail("expected '\"'");
@@ -174,6 +190,9 @@ private:
         fail("unterminated string");
     }
 
+    // Parses a JSON number as int64_t (negative int), uint64_t (non-negative
+    // int), or finite double on fraction, exponent, or integer overflow.
+    // Throws via fail() on invalid syntax, range error, or non-finite values.
     JsonValue parse_number() {
         const std::size_t start = pos_;
         bool is_neg = false;
@@ -236,6 +255,7 @@ private:
         return JsonValue(d);
     }
 
+    // Parses a JSON array starting at '[' at the given nesting depth.
     JsonValue parse_array(int depth) {
         (void)advance(); // '['
         JsonValue::Array arr;
@@ -260,6 +280,8 @@ private:
         }
     }
 
+    // Parses a JSON object starting at '{' at the given nesting depth.
+    // Duplicate keys overwrite earlier values via insert_or_assign.
     JsonValue parse_object(int depth) {
         (void)advance(); // '{'
         JsonValue::Object obj;
@@ -290,6 +312,7 @@ private:
         }
     }
 
+    // Dispatches parsing for the next value; rejects depth > kMaxJsonDepth.
     JsonValue parse_value(int depth) {
         if (depth > kMaxJsonDepth)
             fail("maximum nesting depth exceeded");

@@ -14,8 +14,12 @@ namespace {
 
 std::atomic<uint64_t> g_temp_seq{0};
 
+// File-backed IChunkWriteSession coordinating fdatasync, atomic no-replace
+// publish, directory fsync, and optional corruption quarantine on repair.
+// repair_mutex and dir_mutex are non-owning refs owned by FileChunkStore.
 class FileChunkWriteSession final : public IChunkWriteSession {
 public:
+    // Takes ownership of open tmp_fd; caller's mutexes must outlive session.
     FileChunkWriteSession(
         std::filesystem::path tmp_path, std::filesystem::path final_path,
         std::filesystem::path shard_dir, std::filesystem::path file_dir,
@@ -33,8 +37,11 @@ public:
           repair_mutex_(repair_mutex), dir_mutex_(dir_mutex),
           hasher_(dfg::crypto::HashAlgorithm::Sha256) {}
 
+    // Aborts the session if still unfinished to remove orphaned temp storage.
     ~FileChunkWriteSession() override { abort(); }
 
+    // Writes len bytes to tmp_fd_ and updates the incremental SHA-256.
+    // Returns false if finished, invalid, exceeding expected_size_, or on I/O.
     bool append(const void* data, std::size_t len) override {
         if (finished_ || tmp_fd_ < 0) {
             return false;
@@ -55,6 +62,8 @@ public:
         return true;
     }
 
+    // Validates size and SHA-256, fdatasyncs tmp_fd_, and publishes with up
+    // to 16 retries across concurrent chunk removals.
     ChunkWriteOutcome commit() override {
         ChunkWriteOutcome outcome;
         if (finished_ || tmp_fd_ < 0) {
@@ -140,6 +149,7 @@ public:
         return outcome;
     }
 
+    // Closes tmp_fd_ and unlinks tmp_path_ once; no-op after finishing.
     void abort() noexcept override {
         if (finished_) {
             return;
@@ -155,12 +165,14 @@ public:
     }
 
 private:
+    // Outcome of a single atomic publish attempt under dir_mutex_.
     enum class PublishStatus {
         Published,
         AlreadyExists,
         IoError
     };
 
+    // State observed when inspecting an already-present chunk at final_path_.
     enum class ExistingState {
         Matches,
         Conflict,
@@ -168,7 +180,8 @@ private:
         IoError
     };
 
-    // Caller must hold dir_mutex_.
+    // Creates parent dirs, publishes without overwriting, and fsyncs newly
+    // created dirs. Caller must hold dir_mutex_. Unlinks tmp_path_ on error.
     PublishStatus try_publish_locked(ChunkWriteOutcome& outcome) {
         std::error_code ec;
         const bool shard_existed = std::filesystem::exists(shard_dir_, ec);
@@ -231,6 +244,8 @@ private:
         return PublishStatus::Published;
     }
 
+    // Computes final_path_'s SHA-256/size and compares to expected metadata.
+    // Maps ENOENT to ExistingState::Missing.
     ExistingState inspect_existing_chunk(Sha256Digest& digest_out,
                                          int& errno_out) const noexcept {
         uint64_t existing_size = 0;
@@ -288,9 +303,11 @@ private:
         return false;
     }
 
-    // Returns true if the caller should finish Accepted (retry_publish_out ==
-    // false) or retry publish (retry_publish_out == true); returns false when
-    // outcome and finished_ are already finalized.
+    // Resolves a conflict or match at final_path_. Returns true to finish
+    // Accepted (retry_publish_out == false) or retry (retry_publish_out ==
+    // true); returns false when outcome and finished_ are finalized.
+    // Quarantines under repair_mutex_ only if quarantine_corrupt_on_conflict_
+    // is set.
     bool resolve_existing_chunk(ChunkWriteOutcome& outcome,
                                 bool& retry_publish_out) {
         retry_publish_out = false;

@@ -14,6 +14,8 @@
 
 namespace {
 
+// Dispatches the selected ClientAction via DfgClient and prints output.
+// Returns EXIT_SUCCESS on success, or EXIT_FAILURE on RPC/action error.
 int run_action(const dfg::client::ClientConfig& cfg) {
     using dfg::client::ClientAction;
 
@@ -104,6 +106,8 @@ int run_action(const dfg::client::ClientConfig& cfg) {
 
 } // namespace
 
+// Parses CLI args, handles --help/--version, and executes run_action().
+// Prints usage on std::invalid_argument; returns EXIT_FAILURE on errors.
 int main(int argc, char** argv) {
     try {
         const dfg::client::ClientCliResult parsed =

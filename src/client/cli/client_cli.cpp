@@ -15,6 +15,8 @@
 namespace dfg::client {
 namespace {
 
+// Maps a CLI action keyword (e.g. "upload") to its ClientAction enum value.
+// Throws std::invalid_argument on unrecognized names.
 ClientAction parse_action(std::string_view action) {
     if (action == "ping")
         return ClientAction::Ping;
@@ -33,6 +35,7 @@ ClientAction parse_action(std::string_view action) {
         "' (expected ping, list, upload, download, status, delete, version)");
 }
 
+// Returns the lowercase CLI keyword corresponding to a ClientAction value.
 std::string_view action_name(ClientAction action) {
     switch (action) {
     case ClientAction::Ping:
@@ -51,6 +54,9 @@ std::string_view action_name(ClientAction action) {
     return "unknown";
 }
 
+// Parses a base-10 non-negative integer in [0, max_value] for the named CLI
+// flag. Throws std::invalid_argument on empty, non-numeric, or out-of-range
+// text.
 template <typename Int>
 Int parse_non_negative_integer(std::string_view text, std::string_view flag,
                                Int max_value) {
@@ -74,6 +80,7 @@ Int parse_non_negative_integer(std::string_view text, std::string_view flag,
     return static_cast<Int>(value);
 }
 
+// Parses a TCP port flag value in the inclusive range 1..65535.
 uint16_t parse_port(std::string_view text) {
     const uint32_t port =
         parse_non_negative_integer<uint32_t>(text, "--port", 65535);
@@ -83,6 +90,8 @@ uint16_t parse_port(std::string_view text) {
     return static_cast<uint16_t>(port);
 }
 
+// Returns the inline `--flag=value` payload or consumes the next argv entry.
+// Throws std::invalid_argument if no value follows the flag.
 std::string_view require_value(int argc, char* const* argv, int& i,
                                std::string_view flag,
                                std::optional<std::string_view> inline_val) {
@@ -95,6 +104,8 @@ std::string_view require_value(int argc, char* const* argv, int& i,
     return std::string_view(argv[++i]);
 }
 
+// Intermediate result of scanning raw CLI flags and positional arguments
+// before action-specific validation and config merging.
 struct ParsedArgs {
     bool show_help = false;
     bool show_version = false;
@@ -111,6 +122,8 @@ struct ParsedArgs {
     std::vector<std::string> positionals;
 };
 
+// Scans argv into structured option values and positional tokens, honoring
+// `--` as the end-of-options marker and returning early on help/version flags.
 ParsedArgs scan_args(int argc, char* const* argv) {
     ParsedArgs args;
     bool after_double_dash = false;
@@ -201,6 +214,8 @@ ParsedArgs scan_args(int argc, char* const* argv) {
     return args;
 }
 
+// Loads client defaults from explicit_path if given, otherwise from
+// default_config_path when it exists, falling back to built-in defaults.
 ClientDefaults
 load_effective_defaults(const std::optional<std::string>& explicit_path,
                         std::string_view default_config_path) {
@@ -222,6 +237,8 @@ load_effective_defaults(const std::optional<std::string>& explicit_path,
     return ClientDefaults{};
 }
 
+// Throws std::invalid_argument if flags belonging to another action were
+// supplied alongside the selected action.
 void reject_unexpected_action_flags(ClientAction action,
                                     const ParsedArgs& args) {
     if (action != ClientAction::List &&
@@ -239,6 +256,8 @@ void reject_unexpected_action_flags(ClientAction action,
     }
 }
 
+// Verifies that the action received exactly `expected` positional tokens
+// (including the action name itself).
 void require_positional_count(ClientAction action,
                               const std::vector<std::string>& pos,
                               std::size_t expected, std::string_view label) {

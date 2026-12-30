@@ -8,10 +8,13 @@
 namespace dfg::metadata {
 namespace {
 
+// Hex-encodes a SHA-512 digest for contents_ map lookup.
 std::string hash_key(const Sha512Digest& h) {
     return dfg::crypto::digest_to_hex(h);
 }
 
+// Groups consecutive indices in [0, total) matching is_missing into
+// [start, count) ChunkRange spans.
 template <typename Predicate>
 std::vector<ChunkRange> collect_ranges(std::size_t total,
                                        Predicate is_missing) {

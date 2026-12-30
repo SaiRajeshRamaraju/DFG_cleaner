@@ -15,17 +15,20 @@
 namespace dfg::net {
 namespace {
 
+// std::error_category adapter formatting getaddrinfo error codes.
 class GaiErrorCategory final : public std::error_category {
 public:
     const char* name() const noexcept override { return "getaddrinfo"; }
     std::string message(int ev) const override { return ::gai_strerror(ev); }
 };
 
+// Returns the process-wide GaiErrorCategory singleton.
 const std::error_category& gai_category() noexcept {
     static const GaiErrorCategory instance;
     return instance;
 }
 
+// Sets a boolean int socket option; throws std::system_error on failure.
 void set_bool_sockopt(int fd, int level, int optname, bool enable,
                       const char* context) {
     if (fd < 0) {

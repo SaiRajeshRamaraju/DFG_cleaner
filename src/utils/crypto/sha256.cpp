@@ -7,6 +7,8 @@
 namespace dfg::crypto {
 namespace {
 
+// Maps algorithm to its OpenSSL EVP_MD descriptor.
+// Throws std::invalid_argument for unsupported values.
 const EVP_MD* resolve_md(HashAlgorithm algorithm) {
     switch (algorithm) {
     case HashAlgorithm::Sha256:
@@ -17,6 +19,7 @@ const EVP_MD* resolve_md(HashAlgorithm algorithm) {
     throw std::invalid_argument("Unsupported hash algorithm");
 }
 
+// Converts an ASCII hex digit (case-insensitive) to 0..15, or -1 if invalid.
 int hex_nibble(char c) noexcept {
     if (c >= '0' && c <= '9')
         return c - '0';
@@ -27,6 +30,8 @@ int hex_nibble(char c) noexcept {
     return -1;
 }
 
+// Computes an N-byte digest via IncrementalHasher and verifies output size.
+// Throws std::runtime_error if OpenSSL fails or returns a different length.
 template <std::size_t N>
 std::array<uint8_t, N> compute_fixed_digest(HashAlgorithm algo,
                                             const void* data, std::size_t len) {
@@ -43,6 +48,8 @@ std::array<uint8_t, N> compute_fixed_digest(HashAlgorithm algo,
     return out;
 }
 
+// Parses an exact-length (2 * N) ASCII hex string into N bytes.
+// Returns std::nullopt on length mismatch or invalid hex characters.
 template <std::size_t N>
 std::optional<std::array<uint8_t, N>> parse_fixed_hex(std::string_view hex) {
     if (hex.size() != N * 2) {
@@ -62,9 +69,12 @@ std::optional<std::array<uint8_t, N>> parse_fixed_hex(std::string_view hex) {
 
 } // namespace
 
+// Owns the underlying OpenSSL EVP_MD_CTX handle for IncrementalHasher.
 struct IncrementalHasher::Impl {
     EVP_MD_CTX* ctx = nullptr;
 
+    // Allocates and initializes a new EVP_MD_CTX for algo.
+    // Throws std::invalid_argument or std::runtime_error on failure.
     explicit Impl(HashAlgorithm algo) : ctx(EVP_MD_CTX_new()) {
         if (!ctx) {
             throw std::runtime_error("EVP_MD_CTX_new failed");
@@ -76,6 +86,7 @@ struct IncrementalHasher::Impl {
         }
     }
 
+    // Takes ownership of an already-allocated EVP_MD_CTX.
     explicit Impl(EVP_MD_CTX* existing_ctx) : ctx(existing_ctx) {}
 
     ~Impl() {

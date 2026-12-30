@@ -11,6 +11,7 @@
 
 namespace dfg::head_server {
 
+// Settings for control-plane RPC handling, chunk sizing, and leases.
 struct ControlRpcConfig {
     std::string head_id = "head-1";
     uint64_t chunk_size_bytes = 0; // 0 = auto tier policy
@@ -24,6 +25,7 @@ struct ControlRpcConfig {
     uint32_t heartbeat_interval_ms = 3000;
 };
 
+// Response message type and encoded payload returned by handle().
 struct ControlRpcResult {
     dfg::protocol::MsgType msg_type = dfg::protocol::MsgType::ERROR_RESP;
     std::vector<uint8_t> payload;
@@ -36,12 +38,20 @@ public:
     using EnqueueVerifyFn =
         std::function<bool(const dfg::protocol::Sha512Digest&)>;
 
+    // Stores config, non-owning metadata (must outlive handler), and the
+    // verification enqueue callback used by COMPLETE_UPLOAD.
     ControlRpcHandler(ControlRpcConfig config,
                       dfg::metadata::IMetadataStore& metadata,
                       EnqueueVerifyFn enqueue_verify);
 
+    // Returns chunk_size_bytes when non-zero; otherwise picks
+    // large_chunk_size for files > large_file_threshold, else
+    // small_chunk_size.
     [[nodiscard]] uint64_t
     select_chunk_size(uint64_t file_size_bytes) const noexcept;
+    // Decodes and dispatches a control-plane RPC against metadata_. Returns
+    // an error response on bad payloads, unavailable metadata, or unknown
+    // message types. Aborts verification if enqueue_verify_ fails.
     [[nodiscard]] ControlRpcResult handle(dfg::protocol::MsgType type,
                                           const std::vector<uint8_t>& payload);
 

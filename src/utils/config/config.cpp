@@ -8,6 +8,8 @@
 namespace dfg::config {
 namespace {
 
+// Extracts a non-negative integer (uint64_t or int64_t >= 0) from val.
+// Throws std::invalid_argument otherwise.
 uint64_t extract_u64(const JsonValue& val, std::string_view key) {
     if (val.is_uint())
         return val.as_uint();

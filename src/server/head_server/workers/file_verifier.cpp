@@ -17,6 +17,10 @@ using namespace dfg::protocol;
 
 constexpr std::size_t kReadScratchSize = 65536;
 
+// Downloads chunk_plan from accepted replicas starting at
+// preferred_replica_offset, validates framed size and SHA-256, and advances
+// file_sha512 via a clone only on success. Sets bytes_added_out or
+// error_out.
 bool fetch_and_verify_chunk(
     const dfg::metadata::VerificationChunkPlan& chunk_plan,
     const Sha512Digest& file_hash, std::size_t preferred_replica_offset,

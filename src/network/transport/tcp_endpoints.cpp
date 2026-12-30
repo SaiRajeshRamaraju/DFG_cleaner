@@ -9,12 +9,15 @@
 namespace dfg::net {
 namespace {
 
+// Outcome of checking whether a non-blocking connect socket is ready.
 enum class ConnectPollStatus {
     Pending,
     Ready,
     Failed
 };
 
+// Polls fd for POLLOUT up to timeout_ms and validates SO_ERROR (plus
+// getpeername on POLLERR/POLLHUP). Sets out_err on Pending timeout or Failed.
 ConnectPollStatus poll_connect_ready(int fd, int timeout_ms,
                                      int& out_err) noexcept {
     out_err = 0;

@@ -13,16 +13,20 @@ constexpr std::size_t MAX_FILENAME_LEN = 512;
 // files remain representable in METADATA_RESP.
 constexpr uint64_t MAX_CHUNKS_PER_FILE = 262144;
 
+// True for terminal or GC states that reject manifest and upload updates.
 bool is_inactive_or_gc_state(ContentState s) noexcept {
     return s == ContentState::VerificationFailed ||
            s == ContentState::Expired || s == ContentState::GcEligible ||
            s == ContentState::Deleting || s == ContentState::Deleted;
 }
 
+// Hex-encodes a SHA-512 digest for contents_ map lookup.
 std::string hash_key(const Sha512Digest& h) {
     return dfg::crypto::digest_to_hex(h);
 }
 
+// Returns ceil(file_size / chunk_size), or 0 for empty files.
+// Caller must ensure chunk_size > 0.
 uint64_t compute_expected_chunk_count(uint64_t file_size,
                                       uint64_t chunk_size) noexcept {
     return (file_size == 0) ? 0 : ((file_size - 1) / chunk_size + 1);

@@ -14,6 +14,8 @@ using namespace dfg::protocol;
 
 constexpr std::size_t kDrainScratchSize = 65536;
 
+// Reads and discards exactly total_len bytes within timeout_ms per recv.
+// Returns false on EOF, error, or timeout.
 bool drain_socket_bytes(dfg::net::TcpStream& stream, uint64_t total_len,
                         int timeout_ms) {
     uint8_t scratch[kDrainScratchSize];
@@ -28,12 +30,15 @@ bool drain_socket_bytes(dfg::net::TcpStream& stream, uint64_t total_len,
     return true;
 }
 
+// Sends an ERROR_RESP frame; returns true if the frame was sent.
 bool send_upload_error(dfg::net::TcpStream& stream, ErrorCode code,
                        const std::string& message, int timeout_ms) {
     return send_frame(stream, MsgType::ERROR_RESP,
                       encode(ErrorPayload{code, message}), timeout_ms);
 }
 
+// Asks target via REPAIR_CHUNK to pull and verify a chunk from source.
+// Returns true only on a matching acceptance ACK; catches all exceptions.
 bool try_repair_replica(const NodeEndpoint& target, const NodeEndpoint& source,
                         const Sha512Digest& file_hash, uint64_t chunk_index,
                         const Sha256Digest& expected_sha256,
@@ -90,6 +95,7 @@ forward_chunk_upload(UploadTask task, dfg::metadata::IMetadataStore& metadata,
         return std::nullopt;
     }
 
+    // Per-replica connection state tracked during fan-out and repair.
     struct ReplicaConn {
         NodeEndpoint node;
         dfg::net::TcpStream stream;
