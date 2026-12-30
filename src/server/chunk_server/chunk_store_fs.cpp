@@ -40,16 +40,24 @@ bool fsync_directory(const std::filesystem::path& dir_path) noexcept {
         return false;
     }
     const int rc = ::fsync(dir_fd);
+    const int saved_errno = errno;
     ::close(dir_fd);
+    errno = saved_errno;
     return rc == 0;
 }
 
 bool compute_file_sha256(const std::filesystem::path& path,
-                         Sha256Digest& digest_out,
-                         uint64_t& size_out) noexcept {
+                         Sha256Digest& digest_out, uint64_t& size_out,
+                         int* errno_out) noexcept {
     size_out = 0;
+    if (errno_out) {
+        *errno_out = 0;
+    }
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
+        if (errno_out) {
+            *errno_out = errno;
+        }
         return false;
     }
 
@@ -70,11 +78,17 @@ bool compute_file_sha256(const std::filesystem::path& path,
             if (errno == EINTR) {
                 continue;
             }
+            if (errno_out) {
+                *errno_out = errno;
+            }
             ::close(fd);
             return false;
         }
         const auto raw = hasher.finalize();
         if (raw.size() != digest_out.size()) {
+            if (errno_out) {
+                *errno_out = EIO;
+            }
             ::close(fd);
             return false;
         }
@@ -82,6 +96,9 @@ bool compute_file_sha256(const std::filesystem::path& path,
         ::close(fd);
         return true;
     } catch (...) {
+        if (errno_out) {
+            *errno_out = EIO;
+        }
         ::close(fd);
         return false;
     }

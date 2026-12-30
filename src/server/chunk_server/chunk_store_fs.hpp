@@ -16,7 +16,8 @@ bool write_all_fd(int fd, const void* data, std::size_t len) noexcept;
 bool fsync_directory(const std::filesystem::path& dir_path) noexcept;
 
 bool compute_file_sha256(const std::filesystem::path& path,
-                         Sha256Digest& digest_out, uint64_t& size_out) noexcept;
+                         Sha256Digest& digest_out, uint64_t& size_out,
+                         int* errno_out = nullptr) noexcept;
 
 bool publish_no_replace(const std::filesystem::path& tmp_path,
                         const std::filesystem::path& dst_path,
