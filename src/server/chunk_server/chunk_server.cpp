@@ -71,12 +71,12 @@ void ChunkServer::stop() noexcept {
         (void)ignored;
     }
     queue_cv_.notify_all();
-    listener_.stop();
 }
 
 void ChunkServer::wait() {
     if (accept_thread_.joinable())
         accept_thread_.join();
+    listener_.stop();
     for (auto& w : workers_)
         if (w.joinable())
             w.join();
@@ -155,7 +155,7 @@ void ChunkServer::accept_loop() {
                 queue_cv_.notify_one();
             else
                 send_chunk_error(*accepted, ErrorCode::ServerBusy,
-                                 "chunk server queue full", 1000);
+                                 "chunk server queue full", 0);
         }
     }
 }
@@ -179,6 +179,18 @@ void ChunkServer::worker_loop() {
 
 void ChunkServer::handle_connection(dfg::net::TcpStream stream) {
     while (running_.load() && stream.is_valid()) {
+        if (wakeup_fd_ >= 0) {
+            pollfd pfds[2]{{stream.fd(), POLLIN, 0}, {wakeup_fd_, POLLIN, 0}};
+            const int prc = ::poll(pfds, 2, config_.io_timeout_ms);
+            if (prc < 0) {
+                if (errno == EINTR)
+                    continue;
+                break;
+            }
+            if (prc == 0 || (pfds[1].revents & POLLIN) != 0 || !running_.load())
+                break;
+        }
+
         std::array<uint8_t, RPC_HEADER_SIZE> hdr_bytes{};
         if (!stream.recv_exact(hdr_bytes.data(), hdr_bytes.size(),
                                config_.io_timeout_ms))

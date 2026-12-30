@@ -133,6 +133,9 @@ private:
     std::filesystem::path tmp_dir_;
     std::filesystem::path quarantine_dir_;
     std::mutex repair_mutex_;
+    // Serializes directory create/publish/fsync/remove so parent dirs are
+    // durable before ACK and remove() never races commit().
+    std::mutex dir_mutex_;
 };
 
 } // namespace dfg::storage

@@ -1,7 +1,9 @@
 #include "chunk_config.hpp"
 
+#include "../../network/rpc_types.hpp"
 #include "../../utils/config.hpp"
 
+#include <limits>
 #include <stdexcept>
 
 namespace dfg::cluster_server {
@@ -25,11 +27,25 @@ ChunkAppConfig parse_chunk_config(const dfg::config::JsonValue& root) {
     cfg.head_endpoint = dfg::config::cfg_string(root, "head_endpoint", "");
     cfg.worker_threads = static_cast<std::size_t>(
         dfg::config::cfg_u64(root, "worker_threads", 8));
+    if (cfg.worker_threads == 0) {
+        throw std::invalid_argument("worker_threads must be positive");
+    }
     cfg.max_pending_connections = static_cast<std::size_t>(
         dfg::config::cfg_u64(root, "max_pending_connections", 128));
+    if (cfg.max_pending_connections == 0) {
+        throw std::invalid_argument("max_pending_connections must be positive");
+    }
     cfg.max_chunk_size = dfg::config::cfg_u64(
         root, "max_chunk_size", dfg::protocol::MAX_CHUNK_PAYLOAD_LEN);
+    if (cfg.max_chunk_size == 0 ||
+        cfg.max_chunk_size > std::numeric_limits<uint64_t>::max() -
+                                 dfg::protocol::CHUNK_REPLICATION_PREFIX_SIZE) {
+        throw std::invalid_argument("max_chunk_size out of valid range");
+    }
     cfg.io_timeout_ms = dfg::config::cfg_int(root, "io_timeout_ms", 30000);
+    if (cfg.io_timeout_ms <= 0) {
+        throw std::invalid_argument("io_timeout_ms must be positive");
+    }
 
     return app_cfg;
 }

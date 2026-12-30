@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 namespace dfg::cluster_server {
 namespace {
@@ -14,9 +15,16 @@ using namespace dfg::protocol;
 
 constexpr std::size_t kStreamBufSize = 65536;
 
-bool stream_exact_to_writer(dfg::net::TcpStream& stream, uint64_t total_len,
-                            dfg::storage::IChunkWriteSession* writer,
-                            int timeout_ms) {
+enum class StreamWriteStatus {
+    Ok,
+    StreamError,
+    WriterError
+};
+
+StreamWriteStatus
+stream_exact_to_writer(dfg::net::TcpStream& stream, uint64_t total_len,
+                       dfg::storage::IChunkWriteSession* writer,
+                       int timeout_ms) {
     uint8_t buf[kStreamBufSize];
     uint64_t remaining = total_len;
     bool writer_ok = (writer != nullptr);
@@ -25,12 +33,12 @@ bool stream_exact_to_writer(dfg::net::TcpStream& stream, uint64_t total_len,
         const std::size_t want = static_cast<std::size_t>(
             std::min<uint64_t>(remaining, sizeof(buf)));
         if (!stream.recv_exact(buf, want, timeout_ms))
-            return false;
+            return StreamWriteStatus::StreamError;
         if (writer_ok && !writer->append(buf, want))
             writer_ok = false;
         remaining -= want;
     }
-    return writer_ok;
+    return writer_ok ? StreamWriteStatus::Ok : StreamWriteStatus::WriterError;
 }
 
 bool send_chunk_write_response(dfg::net::TcpStream& stream,
@@ -94,8 +102,11 @@ bool handle_chunk_replication(dfg::net::TcpStream& stream,
         return false;
     }
 
-    if (prefix.chunk_size > max_chunk_size ||
+    if (prefix.chunk_size == 0 || prefix.file_size == 0 ||
+        prefix.chunk_size > max_chunk_size ||
         prefix.chunk_size > prefix.file_size ||
+        prefix.chunk_size > std::numeric_limits<uint64_t>::max() -
+                                CHUNK_REPLICATION_PREFIX_SIZE ||
         hdr.payload_len != CHUNK_REPLICATION_PREFIX_SIZE + prefix.chunk_size) {
         send_chunk_error(stream, ErrorCode::SizeMismatch,
                          "declared chunk/file size mismatch or exceeds limit",
@@ -112,9 +123,15 @@ bool handle_chunk_replication(dfg::net::TcpStream& stream,
                                 "failed to open temp chunk file", timeout_ms);
     }
 
-    if (!stream_exact_to_writer(stream, prefix.chunk_size, writer.get(),
-                                timeout_ms)) {
+    const auto stream_res = stream_exact_to_writer(stream, prefix.chunk_size,
+                                                   writer.get(), timeout_ms);
+    if (stream_res != StreamWriteStatus::Ok) {
         writer->abort();
+        if (stream_res == StreamWriteStatus::WriterError) {
+            return send_chunk_error(stream, ErrorCode::StorageError,
+                                    "failed writing chunk to temporary storage",
+                                    timeout_ms);
+        }
         return false;
     }
 
@@ -160,14 +177,24 @@ bool handle_repair_chunk(dfg::net::TcpStream& stream,
         return send_chunk_error(stream, ErrorCode::InvalidFrame,
                                 "invalid REPAIR_CHUNK payload", timeout_ms);
     }
-    if (req.expected_size > max_chunk_size) {
+    if (req.expected_size == 0 || req.expected_size > max_chunk_size ||
+        req.expected_size >
+            std::numeric_limits<uint64_t>::max() - DOWNLOAD_RESP_PREFIX_SIZE) {
         return send_chunk_error(stream, ErrorCode::SizeMismatch,
-                                "repair chunk exceeds max size", timeout_ms);
+                                "repair chunk size invalid or exceeds limit",
+                                timeout_ms);
+    }
+    if (req.source_host.empty() || req.source_port == 0) {
+        return send_chunk_error(stream, ErrorCode::InvalidMetadata,
+                                "repair source endpoint is invalid",
+                                timeout_ms);
     }
 
     try {
+        const int connect_timeout_ms =
+            (timeout_ms > 0) ? std::min(timeout_ms, 5000) : 5000;
         dfg::net::TcpStream source = dfg::net::TcpConnector::connect(
-            req.source_host, req.source_port, 5000);
+            req.source_host, req.source_port, connect_timeout_ms);
         if (!send_frame(
                 source, MsgType::DOWNLOAD_CHUNK,
                 encode(DownloadChunkRequest{req.file_hash, req.chunk_index}),
@@ -217,8 +244,8 @@ bool handle_repair_chunk(dfg::net::TcpStream& stream,
                                     "failed to create temp file for repair",
                                     timeout_ms);
         }
-        if (!stream_exact_to_writer(source, req.expected_size, writer.get(),
-                                    timeout_ms)) {
+        if (stream_exact_to_writer(source, req.expected_size, writer.get(),
+                                   timeout_ms) != StreamWriteStatus::Ok) {
             writer->abort();
             return send_chunk_error(stream, ErrorCode::ReplicaFailure,
                                     "failed streaming repair chunk from source",

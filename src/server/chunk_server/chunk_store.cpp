@@ -22,7 +22,7 @@ public:
         std::filesystem::path quarantine_dir, std::string file_hash_hex,
         uint64_t chunk_index, int tmp_fd, const Sha256Digest& expected_sha256,
         uint64_t expected_size, bool quarantine_corrupt_on_conflict,
-        std::mutex& repair_mutex)
+        std::mutex& repair_mutex, std::mutex& dir_mutex)
         : tmp_path_(std::move(tmp_path)), final_path_(std::move(final_path)),
           shard_dir_(std::move(shard_dir)), file_dir_(std::move(file_dir)),
           quarantine_dir_(std::move(quarantine_dir)),
@@ -30,7 +30,7 @@ public:
           tmp_fd_(tmp_fd), expected_sha256_(expected_sha256),
           expected_size_(expected_size),
           quarantine_corrupt_on_conflict_(quarantine_corrupt_on_conflict),
-          repair_mutex_(repair_mutex),
+          repair_mutex_(repair_mutex), dir_mutex_(dir_mutex),
           hasher_(dfg::crypto::HashAlgorithm::Sha256) {}
 
     ~FileChunkWriteSession() override { abort(); }
@@ -42,7 +42,7 @@ public:
         if (len == 0) {
             return true;
         }
-        if (bytes_written_ + len > expected_size_) {
+        if (len > expected_size_ - bytes_written_) {
             failed_ = true;
             return false;
         }
@@ -105,46 +105,73 @@ public:
         ::close(tmp_fd_);
         tmp_fd_ = -1;
 
-        std::error_code ec;
-        const bool created_shard = !std::filesystem::exists(shard_dir_, ec);
-        const bool created_file_dir = !std::filesystem::exists(file_dir_, ec);
-        std::filesystem::create_directories(file_dir_, ec);
-        if (ec) {
-            ::unlink(tmp_path_.c_str());
-            finished_ = true;
-            outcome.status = ChunkWriteStatus::IoError;
-            outcome.error_message =
-                "failed to create chunk directory: " + ec.message();
-            return outcome;
-        }
-
-        // Durability barrier 2: atomic no-replace publication under (file_hash,
-        // chunk_index).
         bool already_exists = false;
         int pub_errno = 0;
-        if (!publish_no_replace(tmp_path_, final_path_, already_exists,
-                                pub_errno)) {
-            if (!already_exists) {
+        {
+            std::lock_guard<std::mutex> dir_lock(dir_mutex_);
+            std::error_code ec;
+            const bool shard_existed = std::filesystem::exists(shard_dir_, ec);
+            if (ec) {
                 ::unlink(tmp_path_.c_str());
                 finished_ = true;
                 outcome.status = ChunkWriteStatus::IoError;
-                outcome.error_message = "atomic publish failed: " +
-                                        std::string(std::strerror(pub_errno));
+                outcome.error_message =
+                    "failed to stat shard directory: " + ec.message();
                 return outcome;
             }
-            if (!resolve_existing_chunk(outcome)) {
+            const bool file_dir_existed =
+                std::filesystem::exists(file_dir_, ec);
+            if (ec) {
+                ::unlink(tmp_path_.c_str());
+                finished_ = true;
+                outcome.status = ChunkWriteStatus::IoError;
+                outcome.error_message =
+                    "failed to stat chunk directory: " + ec.message();
+                return outcome;
+            }
+            const bool created_shard = !shard_existed;
+            const bool created_file_dir = !file_dir_existed;
+            std::filesystem::create_directories(file_dir_, ec);
+            if (ec) {
+                ::unlink(tmp_path_.c_str());
+                finished_ = true;
+                outcome.status = ChunkWriteStatus::IoError;
+                outcome.error_message =
+                    "failed to create chunk directory: " + ec.message();
+                return outcome;
+            }
+
+            // Durability barrier 2: atomic no-replace publication under
+            // (file_hash, chunk_index).
+            if (publish_no_replace(tmp_path_, final_path_, already_exists,
+                                   pub_errno)) {
+                // Durability barrier 3: sync containing directory (and newly
+                // created namespace dirs) before releasing dir_mutex_.
+                if (!fsync_directory(file_dir_) ||
+                    (created_file_dir && !fsync_directory(shard_dir_)) ||
+                    (created_shard &&
+                     !fsync_directory(shard_dir_.parent_path()))) {
+                    finished_ = true;
+                    outcome.status = ChunkWriteStatus::IoError;
+                    outcome.error_message =
+                        "directory fsync failed after publish";
+                    return outcome;
+                }
+                finished_ = true;
+                outcome.status = ChunkWriteStatus::Accepted;
                 return outcome;
             }
         }
 
-        // Durability barrier 3: sync containing directory (and newly created
-        // namespace dirs).
-        if (!fsync_directory(file_dir_) ||
-            (created_file_dir && !fsync_directory(shard_dir_)) ||
-            (created_shard && !fsync_directory(shard_dir_.parent_path()))) {
+        if (!already_exists) {
+            ::unlink(tmp_path_.c_str());
             finished_ = true;
             outcome.status = ChunkWriteStatus::IoError;
-            outcome.error_message = "directory fsync failed after publish";
+            outcome.error_message = "atomic publish failed: " +
+                                    std::string(std::strerror(pub_errno));
+            return outcome;
+        }
+        if (!resolve_existing_chunk(outcome)) {
             return outcome;
         }
 
@@ -175,12 +202,26 @@ private:
                digest_out == expected_sha256_;
     }
 
+    bool ensure_dir_synced(ChunkWriteOutcome& outcome) {
+        std::lock_guard<std::mutex> dir_lock(dir_mutex_);
+        if (!fsync_directory(file_dir_)) {
+            finished_ = true;
+            outcome.status = ChunkWriteStatus::IoError;
+            outcome.error_message = "directory fsync failed";
+            return false;
+        }
+        return true;
+    }
+
     // Returns true only if the bad copy was quarantined and tmp_path_ was
     // republished.
     bool resolve_existing_chunk(ChunkWriteOutcome& outcome) {
         Sha256Digest existing_digest{};
         if (existing_matches_expected(existing_digest)) {
             ::unlink(tmp_path_.c_str());
+            if (!ensure_dir_synced(outcome)) {
+                return false;
+            }
             finished_ = true;
             outcome.status = ChunkWriteStatus::AlreadyPresent;
             outcome.verified_sha256 = existing_digest;
@@ -201,6 +242,9 @@ private:
         std::lock_guard<std::mutex> lock(repair_mutex_);
         if (existing_matches_expected(existing_digest)) {
             ::unlink(tmp_path_.c_str());
+            if (!ensure_dir_synced(outcome)) {
+                return false;
+            }
             finished_ = true;
             outcome.status = ChunkWriteStatus::AlreadyPresent;
             outcome.verified_sha256 = existing_digest;
@@ -223,27 +267,52 @@ private:
 
         bool retry_exists = false;
         int retry_errno = 0;
-        if (!publish_no_replace(tmp_path_, final_path_, retry_exists,
-                                retry_errno)) {
-            ::unlink(tmp_path_.c_str());
-            finished_ = true;
-            if (retry_exists) {
-                if (existing_matches_expected(existing_digest)) {
-                    outcome.status = ChunkWriteStatus::AlreadyPresent;
-                    outcome.verified_sha256 = existing_digest;
-                    return false;
-                }
-                outcome.status = ChunkWriteStatus::Conflict;
+        {
+            std::lock_guard<std::mutex> dir_lock(dir_mutex_);
+            std::error_code ec;
+            std::filesystem::create_directories(file_dir_, ec);
+            if (ec) {
+                ::unlink(tmp_path_.c_str());
+                finished_ = true;
+                outcome.status = ChunkWriteStatus::IoError;
                 outcome.error_message =
-                    "existing published chunk still conflicts after quarantine";
+                    "failed to recreate chunk directory after quarantine: " +
+                    ec.message();
                 return false;
             }
-            outcome.status = ChunkWriteStatus::IoError;
-            outcome.error_message = "atomic publish failed after quarantine: " +
-                                    std::string(std::strerror(retry_errno));
+            if (publish_no_replace(tmp_path_, final_path_, retry_exists,
+                                   retry_errno)) {
+                if (!fsync_directory(file_dir_)) {
+                    finished_ = true;
+                    outcome.status = ChunkWriteStatus::IoError;
+                    outcome.error_message =
+                        "directory fsync failed after repair publish";
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        ::unlink(tmp_path_.c_str());
+        finished_ = true;
+        if (retry_exists) {
+            if (existing_matches_expected(existing_digest)) {
+                if (!ensure_dir_synced(outcome)) {
+                    return false;
+                }
+                outcome.status = ChunkWriteStatus::AlreadyPresent;
+                outcome.verified_sha256 = existing_digest;
+                return false;
+            }
+            outcome.status = ChunkWriteStatus::Conflict;
+            outcome.error_message =
+                "existing published chunk still conflicts after quarantine";
             return false;
         }
-        return true;
+        outcome.status = ChunkWriteStatus::IoError;
+        outcome.error_message = "atomic publish failed after quarantine: " +
+                                std::string(std::strerror(retry_errno));
+        return false;
     }
 
     std::filesystem::path tmp_path_;
@@ -259,6 +328,7 @@ private:
     uint64_t bytes_written_ = 0;
     bool quarantine_corrupt_on_conflict_ = false;
     std::mutex& repair_mutex_;
+    std::mutex& dir_mutex_;
     dfg::crypto::IncrementalHasher hasher_;
     bool failed_ = false;
     bool finished_ = false;
@@ -301,6 +371,16 @@ FileChunkStore::FileChunkStore(std::filesystem::path base_dir)
     std::filesystem::create_directories(base_dir_);
     std::filesystem::create_directories(tmp_dir_);
     std::filesystem::create_directories(quarantine_dir_);
+
+    // Best-effort sweep of orphaned temporary files left behind by prior
+    // crashes.
+    std::error_code ec;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(tmp_dir_, ec)) {
+        if (entry.is_regular_file(ec) && entry.path().extension() == ".tmp") {
+            std::filesystem::remove(entry.path(), ec);
+        }
+    }
 }
 
 std::filesystem::path FileChunkStore::chunk_path(const Sha512Digest& file_hash,
@@ -335,7 +415,7 @@ FileChunkStore::begin_write(const Sha512Digest& file_hash, uint64_t chunk_index,
     return std::make_unique<FileChunkWriteSession>(
         tmp_path, final_path, shard_dir, file_dir, quarantine_dir_, hex,
         chunk_index, tmp_fd, expected_sha256, expected_size,
-        quarantine_corrupt_on_conflict, repair_mutex_);
+        quarantine_corrupt_on_conflict, repair_mutex_, dir_mutex_);
 }
 
 std::optional<ChunkReadHandle>
@@ -366,6 +446,7 @@ bool FileChunkStore::exists(const Sha512Digest& file_hash,
 bool FileChunkStore::remove(const Sha512Digest& file_hash,
                             uint64_t chunk_index) {
     const std::filesystem::path path = chunk_path(file_hash, chunk_index);
+    std::lock_guard<std::mutex> dir_lock(dir_mutex_);
     if (::unlink(path.c_str()) == 0) {
         (void)fsync_directory(path.parent_path());
         std::error_code ec;
