@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <limits>
 #include <unistd.h>
 
 namespace dfg::client {
@@ -31,6 +32,13 @@ bool upload_single_chunk(dfg::net::TcpStream& stream,
                          uint64_t file_size, uint64_t offset,
                          uint64_t chunk_size, int timeout_ms,
                          std::string& error_out) {
+    if (offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        chunk_size >
+            std::numeric_limits<uint64_t>::max() - UPLOAD_CHUNK_PREFIX_SIZE) {
+        error_out = "chunk offset or size out of range";
+        return false;
+    }
+
     const int fd = ::open(local_path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         error_out = "cannot open file for chunk upload";
@@ -104,9 +112,17 @@ bool download_chunk_from_replica(const NodeEndpoint& replica,
                                  const ChunkLocationInfo& chunk, int out_fd,
                                  dfg::crypto::IncrementalHasher& file_sha512,
                                  int timeout_ms, std::string& error_out) {
+    if (chunk.expected_size >
+        std::numeric_limits<uint64_t>::max() - DOWNLOAD_RESP_PREFIX_SIZE) {
+        error_out = "expected chunk size overflows frame length";
+        return false;
+    }
+
     try {
-        dfg::net::TcpStream conn =
-            dfg::net::TcpConnector::connect(replica.host, replica.port, 5000);
+        const int connect_timeout_ms =
+            (timeout_ms > 0) ? std::min(timeout_ms, 5000) : 5000;
+        dfg::net::TcpStream conn = dfg::net::TcpConnector::connect(
+            replica.host, replica.port, connect_timeout_ms);
         if (!send_frame(
                 conn, MsgType::DOWNLOAD_CHUNK,
                 encode(DownloadChunkRequest{file_hash, chunk.chunk_index}),
@@ -142,6 +158,9 @@ bool download_chunk_from_replica(const NodeEndpoint& replica,
 
         dfg::crypto::IncrementalHasher chunk_sha256(
             dfg::crypto::HashAlgorithm::Sha256);
+        // Hash into a cloned context so a failed/corrupted replica retry never
+        // pollutes the caller's whole-file SHA-512 state.
+        dfg::crypto::IncrementalHasher candidate_sha512 = file_sha512.clone();
         uint8_t buf[kIoBufSize];
         uint64_t remaining = chunk_len;
         while (remaining > 0) {
@@ -152,7 +171,7 @@ bool download_chunk_from_replica(const NodeEndpoint& replica,
                 return false;
             }
             chunk_sha256.update(buf, want);
-            file_sha512.update(buf, want);
+            candidate_sha512.update(buf, want);
 
             std::size_t off = 0;
             while (off < want) {
@@ -176,6 +195,7 @@ bool download_chunk_from_replica(const NodeEndpoint& replica,
             error_out = "downloaded chunk SHA-256 mismatch";
             return false;
         }
+        file_sha512 = std::move(candidate_sha512);
         return true;
     } catch (const std::exception& e) {
         error_out = e.what();

@@ -20,16 +20,16 @@ ClientDefaults parse_client_defaults(const dfg::config::JsonValue& root) {
     }
 
     d.io_timeout_ms = dfg::config::cfg_int(root, "io_timeout_ms", 30000);
-    if (d.io_timeout_ms < 0) {
+    if (d.io_timeout_ms <= 0) {
         throw std::invalid_argument(
-            "config key 'io_timeout_ms' must be non-negative");
+            "config key 'io_timeout_ms' must be positive");
     }
 
     d.verify_timeout_ms =
         dfg::config::cfg_int(root, "verify_timeout_ms", 60000);
-    if (d.verify_timeout_ms < 0) {
+    if (d.verify_timeout_ms <= 0) {
         throw std::invalid_argument(
-            "config key 'verify_timeout_ms' must be non-negative");
+            "config key 'verify_timeout_ms' must be positive");
     }
 
     const int pool = dfg::config::cfg_int(root, "pool_size", 0);

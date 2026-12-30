@@ -19,6 +19,11 @@ bool compute_file_hashes(
     file_size_out = 0;
     chunk_hashes_out.clear();
 
+    if (chunk_size == 0) {
+        error_out = "chunk_size must be positive";
+        return false;
+    }
+
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         error_out = "cannot open file: " + path;

@@ -174,15 +174,21 @@ ParsedArgs scan_args(int argc, char* const* argv) {
             args.cursor =
                 std::string(require_value(argc, argv, i, flag, inline_val));
         } else if (flag == "-n" || flag == "--name") {
-            args.remote_name =
-                std::string(require_value(argc, argv, i, flag, inline_val));
+            const std::string_view v =
+                require_value(argc, argv, i, flag, inline_val);
+            if (v.empty())
+                throw std::invalid_argument("--name cannot be empty");
+            args.remote_name = std::string(v);
         } else if (flag == "--pool-size") {
             args.pool_size = static_cast<std::size_t>(parse_nonneg_int<int>(
                 require_value(argc, argv, i, flag, inline_val), "--pool-size",
                 std::numeric_limits<int>::max()));
         } else if (flag == "-o" || flag == "--out") {
-            args.out_path =
-                std::string(require_value(argc, argv, i, flag, inline_val));
+            const std::string_view v =
+                require_value(argc, argv, i, flag, inline_val);
+            if (v.empty())
+                throw std::invalid_argument("--out cannot be empty");
+            args.out_path = std::string(v);
         } else if (tok.size() > 1 && tok.front() == '-') {
             throw std::invalid_argument("unknown option: " + std::string(tok));
         } else {

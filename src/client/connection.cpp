@@ -21,6 +21,8 @@
 namespace dfg::client {
 namespace {
 using namespace dfg::protocol;
+std::atomic<uint64_t> g_dl_tmp_seq{0};
+constexpr int kMaxChunkUploadAttempts = 3;
 } // namespace
 
 DfgClient::DfgClient(std::string head_host, uint16_t head_port,
@@ -159,6 +161,12 @@ UploadSummary DfgClient::upload_file(const std::string& local_path,
         summary.ok = true;
         return summary;
     }
+    if (reg_ack.outcome != RegisterOutcome::WaitingForContent &&
+        reg_ack.chunk_size_bytes != effective_chunk_size) {
+        summary.error_message =
+            "server returned unexpected chunk_size_bytes on registration";
+        return summary;
+    }
 
     if (reg_ack.outcome != RegisterOutcome::WaitingForContent) {
         const std::size_t batch_size =
@@ -230,10 +238,39 @@ UploadSummary DfgClient::upload_file(const std::string& local_path,
                                 ? effective_chunk_size
                                 : (summary.file_size_bytes - offset);
                         std::string err;
-                        if (!upload_single_chunk(
-                                conn, local_path, summary.file_hash, idx,
-                                summary.file_size_bytes, offset, len,
-                                options.io_timeout_ms, err)) {
+                        bool chunk_ok = false;
+                        for (int attempt = 0;
+                             attempt < kMaxChunkUploadAttempts &&
+                             !failed.load();
+                             ++attempt) {
+                            if (!conn.is_valid()) {
+                                try {
+                                    conn = dfg::net::TcpConnector::connect(
+                                        head_host_, head_port_, 5000);
+                                } catch (const std::exception& e) {
+                                    err = e.what();
+                                    std::this_thread::sleep_for(
+                                        std::chrono::milliseconds(
+                                            50 * (attempt + 1)));
+                                    continue;
+                                }
+                            }
+                            if (upload_single_chunk(
+                                    conn, local_path, summary.file_hash, idx,
+                                    summary.file_size_bytes, offset, len,
+                                    options.io_timeout_ms, err)) {
+                                chunk_ok = true;
+                                break;
+                            }
+                            conn.close();
+                            if (attempt + 1 < kMaxChunkUploadAttempts &&
+                                !failed.load()) {
+                                std::this_thread::sleep_for(
+                                    std::chrono::milliseconds(50 *
+                                                              (attempt + 1)));
+                            }
+                        }
+                        if (!chunk_ok) {
                             failed.store(true);
                             std::lock_guard<std::mutex> lock(err_mutex);
                             if (first_error.empty())
@@ -290,6 +327,7 @@ UploadSummary DfgClient::upload_file(const std::string& local_path,
         }
         if (st->state == ContentState::VerificationFailed ||
             st->state == ContentState::Expired ||
+            st->state == ContentState::GcEligible ||
             st->state == ContentState::Deleted) {
             summary.error_message =
                 st->message.empty()
@@ -317,8 +355,28 @@ DfgClient::download_file(const std::string& remote_name,
     summary.file_hash = meta.file_hash;
     summary.file_size_bytes = meta.file_size_bytes;
 
-    const std::string tmp_path =
-        local_out_path + ".part." + std::to_string(::getpid());
+    if (meta.file_size_bytes > 0) {
+        if (meta.chunk_size_bytes == 0) {
+            summary.error_message = "invalid metadata: chunk_size_bytes is 0";
+            return summary;
+        }
+        const uint64_t expected_chunks =
+            (meta.file_size_bytes - 1) / meta.chunk_size_bytes + 1;
+        if (meta.chunks.size() != expected_chunks) {
+            summary.error_message =
+                "invalid metadata: chunk count does not match file size";
+            return summary;
+        }
+    } else if (!meta.chunks.empty()) {
+        summary.error_message =
+            "invalid metadata: empty file must have zero chunks";
+        return summary;
+    }
+
+    const uint64_t seq = g_dl_tmp_seq.fetch_add(1, std::memory_order_relaxed);
+    const std::string tmp_path = local_out_path + ".part." +
+                                 std::to_string(::getpid()) + "." +
+                                 std::to_string(seq);
     const int out_fd = ::open(tmp_path.c_str(),
                               O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (out_fd < 0) {
@@ -329,7 +387,24 @@ DfgClient::download_file(const std::string& remote_name,
     dfg::crypto::IncrementalHasher file_sha512(
         dfg::crypto::HashAlgorithm::Sha512);
     uint64_t total_written = 0;
-    for (const auto& chunk : meta.chunks) {
+    for (std::size_t i = 0; i < meta.chunks.size(); ++i) {
+        const auto& chunk = meta.chunks[i];
+        if (chunk.chunk_index != i || chunk.expected_size == 0 ||
+            chunk.expected_size > meta.file_size_bytes - total_written) {
+            ::close(out_fd);
+            ::unlink(tmp_path.c_str());
+            summary.error_message = "invalid metadata: chunk index or size "
+                                    "inconsistency at index " +
+                                    std::to_string(i);
+            return summary;
+        }
+        if (chunk.replicas.empty()) {
+            ::close(out_fd);
+            ::unlink(tmp_path.c_str());
+            summary.error_message = "no replicas available for chunk " +
+                                    std::to_string(chunk.chunk_index);
+            return summary;
+        }
         bool chunk_ok = false;
         std::string last_err;
         for (const auto& replica : chunk.replicas) {
@@ -354,7 +429,11 @@ DfgClient::download_file(const std::string& remote_name,
             return summary;
         }
     }
-    ::close(out_fd);
+    if (::close(out_fd) != 0) {
+        ::unlink(tmp_path.c_str());
+        summary.error_message = "failed closing output file";
+        return summary;
+    }
 
     const auto digest = file_sha512.finalize();
     if (total_written != meta.file_size_bytes ||
