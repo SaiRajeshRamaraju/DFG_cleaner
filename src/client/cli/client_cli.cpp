@@ -52,30 +52,31 @@ std::string_view action_name(ClientAction action) {
 }
 
 template <typename Int>
-Int parse_nonneg_int(std::string_view text, std::string_view flag,
-                     Int max_val) {
+Int parse_non_negative_integer(std::string_view text, std::string_view flag,
+                               Int max_value) {
     if (text.empty()) {
         throw std::invalid_argument(std::string(flag) +
                                     " requires a numeric value");
     }
-    uint64_t val = 0;
+    uint64_t value = 0;
     const char* begin = text.data();
     const char* end = begin + text.size();
-    const auto [ptr, ec] = std::from_chars(begin, end, val);
+    const auto [ptr, ec] = std::from_chars(begin, end, value);
     if (ec != std::errc{} || ptr != end) {
         throw std::invalid_argument(std::string(flag) +
                                     " must be a non-negative integer, got '" +
                                     std::string(text) + "'");
     }
-    if (val > static_cast<uint64_t>(max_val)) {
+    if (value > static_cast<uint64_t>(max_value)) {
         throw std::invalid_argument(
             std::string(flag) + " value out of range: " + std::string(text));
     }
-    return static_cast<Int>(val);
+    return static_cast<Int>(value);
 }
 
 uint16_t parse_port(std::string_view text) {
-    const uint32_t port = parse_nonneg_int<uint32_t>(text, "--port", 65535);
+    const uint32_t port =
+        parse_non_negative_integer<uint32_t>(text, "--port", 65535);
     if (port == 0) {
         throw std::invalid_argument("--port must be between 1 and 65535");
     }
@@ -159,15 +160,15 @@ ParsedArgs scan_args(int argc, char* const* argv) {
             args.port =
                 parse_port(require_value(argc, argv, i, flag, inline_val));
         } else if (flag == "--io-timeout-ms") {
-            args.io_timeout_ms = parse_nonneg_int<int>(
+            args.io_timeout_ms = parse_non_negative_integer<int>(
                 require_value(argc, argv, i, flag, inline_val),
                 "--io-timeout-ms", std::numeric_limits<int>::max());
         } else if (flag == "--verify-timeout-ms") {
-            args.verify_timeout_ms = parse_nonneg_int<int>(
+            args.verify_timeout_ms = parse_non_negative_integer<int>(
                 require_value(argc, argv, i, flag, inline_val),
                 "--verify-timeout-ms", std::numeric_limits<int>::max());
         } else if (flag == "--limit") {
-            args.limit = parse_nonneg_int<uint32_t>(
+            args.limit = parse_non_negative_integer<uint32_t>(
                 require_value(argc, argv, i, flag, inline_val), "--limit",
                 std::numeric_limits<uint32_t>::max());
         } else if (flag == "--cursor") {
@@ -180,9 +181,10 @@ ParsedArgs scan_args(int argc, char* const* argv) {
                 throw std::invalid_argument("--name cannot be empty");
             args.remote_name = std::string(v);
         } else if (flag == "--pool-size") {
-            args.pool_size = static_cast<std::size_t>(parse_nonneg_int<int>(
-                require_value(argc, argv, i, flag, inline_val), "--pool-size",
-                std::numeric_limits<int>::max()));
+            args.pool_size =
+                static_cast<std::size_t>(parse_non_negative_integer<int>(
+                    require_value(argc, argv, i, flag, inline_val),
+                    "--pool-size", std::numeric_limits<int>::max()));
         } else if (flag == "-o" || flag == "--out") {
             const std::string_view v =
                 require_value(argc, argv, i, flag, inline_val);
