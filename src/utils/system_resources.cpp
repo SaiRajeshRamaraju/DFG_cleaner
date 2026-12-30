@@ -56,7 +56,8 @@ double LinuxSystemMonitor::getRamUsagePercent() {
 
     if (totalMem == 0)
         return 0.0;
-    unsigned long long usedMem = totalMem - availableMem;
+    const unsigned long long usedMem =
+        (availableMem >= totalMem) ? 0ULL : (totalMem - availableMem);
     return (static_cast<double>(usedMem) / totalMem) * 100.0;
 }
 
@@ -70,10 +71,12 @@ double LinuxSystemMonitor::getCpuUsagePercent(int intervalMs) {
     unsigned long long idle1 = t1.idleAll();
     unsigned long long idle2 = t2.idleAll();
 
-    unsigned long long totalDelta = total2 - total1;
-    unsigned long long idleDelta = idle2 - idle1;
+    if (total2 <= total1 || idle2 < idle1)
+        return 0.0;
+    const unsigned long long totalDelta = total2 - total1;
+    const unsigned long long idleDelta = idle2 - idle1;
 
-    if (totalDelta == 0)
+    if (totalDelta == 0 || idleDelta >= totalDelta)
         return 0.0;
 
     double usage =
@@ -94,6 +97,7 @@ double LinuxSystemMonitor::getDiskUsagePercent(const std::string& path) {
     if (totalBlocks == 0)
         return 0.0;
 
-    unsigned long long usedBlocks = totalBlocks - freeBlocks;
+    const unsigned long long usedBlocks =
+        (freeBlocks >= totalBlocks) ? 0ULL : (totalBlocks - freeBlocks);
     return (static_cast<double>(usedBlocks) / totalBlocks) * 100.0;
 }

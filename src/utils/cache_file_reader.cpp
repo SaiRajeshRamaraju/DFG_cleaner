@@ -19,6 +19,14 @@ AsyncMultiFileWatcher::AsyncMultiFileWatcher(EventCallback callback)
 AsyncMultiFileWatcher::~AsyncMultiFileWatcher() {
     stop();
     if (inotify_fd_ >= 0) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (const auto& [wd, _] : watch_dirs_) {
+                ::inotify_rm_watch(inotify_fd_, wd);
+            }
+            watch_dirs_.clear();
+            watched_files_.clear();
+        }
         close(inotify_fd_);
     }
 }
@@ -53,9 +61,8 @@ bool AsyncMultiFileWatcher::addFile(const std::string& file_path) {
 }
 
 bool AsyncMultiFileWatcher::start() {
-    if (running_ || inotify_fd_ < 0)
+    if (inotify_fd_ < 0 || running_.exchange(true))
         return false;
-    running_ = true;
     worker_thread_ = std::thread(&AsyncMultiFileWatcher::monitorLoop, this);
     return true;
 }
@@ -71,10 +78,10 @@ void AsyncMultiFileWatcher::stop() {
 }
 
 void AsyncMultiFileWatcher::monitorLoop() {
-    char buffer[EVENT_BUF_LEN];
+    alignas(struct inotify_event) char buffer[EVENT_BUF_LEN];
 
     while (running_) {
-        int length = read(inotify_fd_, buffer, EVENT_BUF_LEN);
+        const ssize_t length = read(inotify_fd_, buffer, EVENT_BUF_LEN);
         if (length < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -83,9 +90,15 @@ void AsyncMultiFileWatcher::monitorLoop() {
             break;
         }
 
-        int i = 0;
-        while (i < length) {
-            struct inotify_event* event = (struct inotify_event*)&buffer[i];
+        std::size_t i = 0;
+        const auto total_len = static_cast<std::size_t>(length);
+        while (i + sizeof(struct inotify_event) <= total_len) {
+            const auto* event =
+                reinterpret_cast<const struct inotify_event*>(buffer + i);
+            const std::size_t event_size =
+                sizeof(struct inotify_event) + event->len;
+            if (event->len > total_len - (i + sizeof(struct inotify_event)))
+                break;
 
             if (event->len > 0 && callback_) {
                 std::string current_file(event->name);
@@ -111,7 +124,7 @@ void AsyncMultiFileWatcher::monitorLoop() {
                 }
             }
 
-            i += sizeof(struct inotify_event) + event->len;
+            i += event_size;
         }
     }
 }
