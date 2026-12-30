@@ -23,9 +23,9 @@ namespace dfg::server_common {
 //   stays in the control plane, disk storage deps stay in the data plane) while
 //   avoiding duplicated boilerplate.
 //
-// Rule: DO NOT include plane-specific headers (metadata_store.hpp,
-// chunk_store.hpp, head_server.hpp, chunk_server.hpp) here, or both planes will
-// lose link isolation.
+// Rule: DO NOT include plane-specific headers (metadata_types.hpp,
+// in_memory_metadata_store.hpp, chunk_store.hpp, head_server.hpp,
+// chunk_server.hpp) here, or both planes will lose link isolation.
 
 inline volatile std::sig_atomic_t g_stop_requested = 0;
 

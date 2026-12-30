@@ -44,7 +44,6 @@ Does **not** link `dfg_storage` or `dfg_data_plane`.
 | `metadata_types.hpp` | `IMetadataStore`, `IMetadataSync`, `NoopMetadataSync`, plan/result structs, and `normalize_filename()`. |
 | `in_memory_metadata_store.{hpp,cpp}` | Single-node `InMemoryMetadataStore` write transitions (filename uniqueness, whole-file dedup/waiting aliases, atomic manifest batches, sealing, replica/chunk acceptance, verification leases, alias-safe delete). |
 | `in_memory_metadata_queries.cpp` | Read and planning queries on `InMemoryMetadataStore` (`list_chunk_servers`, `get_chunk_transfer_plan`, `get_upload_status`, `get_verification_plan`, `get_file_metadata`, `list_committed_files`). |
-| `metadata_store.hpp` | Thin umbrella header re-exporting `metadata_types.hpp` and `in_memory_metadata_store.hpp`. |
 
 > **Redis TODO:** Future Redis persistence (`RedisMetadataStore`) and cross-head synchronization (`RedisClusterSync`) plug in behind `IMetadataStore` and `IMetadataSync` inside `dfg_metadata` without touching `HeadServer` or `ChunkServer`.
 

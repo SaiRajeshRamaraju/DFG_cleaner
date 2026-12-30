@@ -42,7 +42,6 @@ add_library(dfg_net STATIC
     network/tcp_transport.cpp
     network/tcp_endpoints.cpp
     network/zero_copy.cpp
-    network/socket_io.cpp
     network/rpc_codec.cpp
     network/rpc_codec_data.cpp
     network/rpc_frame.cpp
