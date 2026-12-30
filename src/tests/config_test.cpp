@@ -174,6 +174,23 @@ void test_head_config() {
                 parse_json(R"({"port": 9000, "io_timeout_ms": 0})"));
         },
         "head rejects zero io_timeout_ms");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::head_server::parse_head_config(
+                parse_json(R"({"port": 9000, "heartbeat_interval_ms": 0})"));
+        },
+        "head rejects zero heartbeat_interval_ms");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::head_server::parse_head_config(parse_json(
+                R"({"port": 9000, "heartbeat_interval_ms": 3000, "node_heartbeat_timeout_ms": 2000})"));
+        },
+        "head rejects node_heartbeat_timeout_ms < heartbeat_interval_ms");
+    assert_true(
+        dfg::head_server::parse_head_config(
+            parse_json(R"({"port": 9000, "node_heartbeat_timeout_ms": 0})"))
+                .server.node_heartbeat_timeout == std::chrono::milliseconds(0),
+        "head allows node_heartbeat_timeout_ms=0 to disable expiry");
 }
 
 void test_chunk_config() {
@@ -222,6 +239,18 @@ void test_chunk_config() {
                 parse_json(R"({"port": 9101, "io_timeout_ms": 0})"));
         },
         "chunk rejects zero io_timeout_ms");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::cluster_server::parse_chunk_config(
+                parse_json(R"({"port": 9101, "heartbeat_interval_ms": 0})"));
+        },
+        "chunk rejects zero heartbeat_interval_ms");
+    assert_throws_invalid(
+        [] {
+            (void)dfg::cluster_server::parse_chunk_config(parse_json(
+                R"({"port": 9101, "heartbeat_interval_ms": 3000, "heartbeat_max_backoff_ms": 1000})"));
+        },
+        "chunk rejects heartbeat_max_backoff_ms < heartbeat_interval_ms");
 }
 
 dfg::client::ClientCliResult run_cli(std::initializer_list<const char*> args,

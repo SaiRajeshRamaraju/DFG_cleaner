@@ -22,6 +22,10 @@ public:
     [[nodiscard]] bool is_available() const noexcept override { return true; }
 
     void register_chunk_server(const NodeEndpoint& node) override;
+    bool
+    record_node_heartbeat(const std::string& node_id,
+                          std::chrono::steady_clock::time_point now) override;
+    void set_node_heartbeat_timeout(std::chrono::milliseconds timeout) override;
     [[nodiscard]] std::vector<NodeEndpoint> list_chunk_servers() const override;
 
     [[nodiscard]] RegisterUploadResult
@@ -87,19 +91,28 @@ private:
         std::vector<ChunkRecord> chunks;
     };
 
+    struct NodeEntry {
+        NodeEndpoint endpoint;
+        std::chrono::steady_clock::time_point last_seen{};
+    };
+
+    bool is_node_healthy_locked(
+        const NodeEntry& entry,
+        std::chrono::steady_clock::time_point now) const noexcept;
     static uint64_t expected_chunk_size(const ContentRecord& rec,
                                         uint64_t chunk_index) noexcept;
     static std::vector<ChunkRange>
     build_missing_manifest_ranges(const ContentRecord& rec);
     static std::vector<ChunkRange>
     build_missing_chunk_ranges(const ContentRecord& rec);
-    std::vector<NodeEndpoint>
-    select_replica_nodes_locked(const ContentRecord& rec, uint64_t chunk_index,
-                                std::size_t count) const;
+    std::vector<NodeEndpoint> select_replica_nodes_locked(
+        const ContentRecord& rec, uint64_t chunk_index, std::size_t count,
+        std::chrono::steady_clock::time_point now) const;
 
     mutable std::mutex mutex_;
     std::shared_ptr<IMetadataSync> sync_;
-    std::unordered_map<std::string, NodeEndpoint> nodes_;
+    std::chrono::milliseconds node_heartbeat_timeout_{0};
+    std::unordered_map<std::string, NodeEntry> nodes_;
     std::unordered_map<std::string, ContentRecord> contents_;
     std::unordered_map<std::string, std::string> filenames_;
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../network/heartbeat_client.hpp"
 #include "../../network/rpc_types.hpp"
 #include "../../network/tcp_transport.hpp"
 #include "chunk_store.hpp"
@@ -9,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -26,6 +28,10 @@ struct ChunkServerConfig {
     std::size_t max_pending_connections = 128;
     uint64_t max_chunk_size = dfg::protocol::MAX_CHUNK_PAYLOAD_LEN;
     int io_timeout_ms = 30000;
+    bool heartbeat_enabled = true;
+    int heartbeat_interval_ms = 3000;
+    int heartbeat_timeout_ms = 2000;
+    int heartbeat_max_backoff_ms = 15000;
 };
 
 // Data-plane chunk server managing listener lifecycle and bounded worker pool.
@@ -49,11 +55,13 @@ private:
     void accept_loop();
     void worker_loop();
     void handle_connection(dfg::net::TcpStream stream);
-    bool register_with_head();
+    bool register_with_head(const std::string& host, uint16_t port,
+                            int timeout_ms) const;
 
     ChunkServerConfig config_;
     dfg::storage::IChunkStore& store_;
     dfg::net::TcpListener listener_;
+    std::unique_ptr<dfg::net::HeartbeatClient> heartbeat_;
     int wakeup_fd_ = -1;
     uint16_t bound_port_ = 0;
 

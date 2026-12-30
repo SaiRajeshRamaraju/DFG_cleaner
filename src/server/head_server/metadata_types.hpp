@@ -145,6 +145,14 @@ public:
 
     [[nodiscard]] virtual bool is_available() const noexcept = 0;
     virtual void register_chunk_server(const NodeEndpoint& node) = 0;
+    // Updates the node's heartbeat timestamp; returns false if node_id is not
+    // registered so the caller can re-register.
+    // TODO(redis): Back with SET node:<id>:hb 1 PX <ttl_ms> in Redis.
+    virtual bool
+    record_node_heartbeat(const std::string& node_id,
+                          std::chrono::steady_clock::time_point now) = 0;
+    virtual void
+    set_node_heartbeat_timeout(std::chrono::milliseconds timeout) = 0;
     [[nodiscard]] virtual std::vector<NodeEndpoint>
     list_chunk_servers() const = 0;
     [[nodiscard]] virtual RegisterUploadResult

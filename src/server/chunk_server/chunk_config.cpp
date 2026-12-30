@@ -46,6 +46,20 @@ ChunkAppConfig parse_chunk_config(const dfg::config::JsonValue& root) {
     if (cfg.io_timeout_ms <= 0) {
         throw std::invalid_argument("io_timeout_ms must be positive");
     }
+    cfg.heartbeat_enabled =
+        dfg::config::cfg_bool(root, "heartbeat_enabled", true);
+    cfg.heartbeat_interval_ms =
+        dfg::config::cfg_int(root, "heartbeat_interval_ms", 3000);
+    cfg.heartbeat_timeout_ms =
+        dfg::config::cfg_int(root, "heartbeat_timeout_ms", 2000);
+    cfg.heartbeat_max_backoff_ms =
+        dfg::config::cfg_int(root, "heartbeat_max_backoff_ms", 15000);
+    if (cfg.heartbeat_interval_ms <= 0 || cfg.heartbeat_timeout_ms <= 0 ||
+        cfg.heartbeat_max_backoff_ms < cfg.heartbeat_interval_ms) {
+        throw std::invalid_argument(
+            "heartbeat_interval_ms/heartbeat_timeout_ms must be positive and "
+            "heartbeat_max_backoff_ms >= heartbeat_interval_ms");
+    }
 
     return app_cfg;
 }

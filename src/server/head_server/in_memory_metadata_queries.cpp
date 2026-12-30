@@ -46,14 +46,27 @@ InMemoryMetadataStore::build_missing_chunk_ranges(const ContentRecord& rec) {
     });
 }
 
+bool InMemoryMetadataStore::is_node_healthy_locked(
+    const NodeEntry& entry,
+    std::chrono::steady_clock::time_point now) const noexcept {
+    if (node_heartbeat_timeout_.count() <= 0)
+        return true;
+    return (now - entry.last_seen) <= node_heartbeat_timeout_;
+}
+
 std::vector<NodeEndpoint> InMemoryMetadataStore::select_replica_nodes_locked(
-    const ContentRecord& rec, uint64_t chunk_index, std::size_t count) const {
+    const ContentRecord& rec, uint64_t chunk_index, std::size_t count,
+    std::chrono::steady_clock::time_point now) const {
     if (nodes_.empty() || count == 0)
         return {};
     std::vector<NodeEndpoint> sorted;
     sorted.reserve(nodes_.size());
-    for (const auto& [_, endpoint] : nodes_)
-        sorted.push_back(endpoint);
+    for (const auto& [_, entry] : nodes_) {
+        if (is_node_healthy_locked(entry, now))
+            sorted.push_back(entry.endpoint);
+    }
+    if (sorted.empty())
+        return {};
     std::sort(sorted.begin(), sorted.end(),
               [](const NodeEndpoint& a, const NodeEndpoint& b) {
                   return a.node_id < b.node_id;
@@ -71,11 +84,14 @@ std::vector<NodeEndpoint> InMemoryMetadataStore::select_replica_nodes_locked(
 }
 
 std::vector<NodeEndpoint> InMemoryMetadataStore::list_chunk_servers() const {
+    const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<NodeEndpoint> out;
     out.reserve(nodes_.size());
-    for (const auto& [_, endpoint] : nodes_)
-        out.push_back(endpoint);
+    for (const auto& [_, entry] : nodes_) {
+        if (is_node_healthy_locked(entry, now))
+            out.push_back(entry.endpoint);
+    }
     return out;
 }
 
@@ -137,6 +153,7 @@ InMemoryMetadataStore::get_chunk_transfer_plan(const Sha512Digest& file_hash,
                 {}};
     }
 
+    const auto now = std::chrono::steady_clock::now();
     const ChunkRecord& chunk =
         rec.chunks[static_cast<std::size_t>(chunk_index)];
     ChunkTransferPlan plan;
@@ -146,23 +163,22 @@ InMemoryMetadataStore::get_chunk_transfer_plan(const Sha512Digest& file_hash,
     plan.already_accepted = chunk.accepted;
     for (const auto& node_id : chunk.accepted_replicas) {
         if (auto nit = nodes_.find(node_id); nit != nodes_.end())
-            plan.accepted_replicas.push_back(nit->second);
+            plan.accepted_replicas.push_back(nit->second.endpoint);
     }
     if (plan.already_accepted) {
         plan.ok = true;
         return plan;
     }
-    if (nodes_.size() < required_replicas) {
+    const auto candidates =
+        select_replica_nodes_locked(rec, chunk_index, nodes_.size(), now);
+    if (candidates.size() < required_replicas) {
         plan.error_code = ErrorCode::MetadataUnavailable;
         plan.error_message =
             "insufficient healthy chunk servers for replication factor " +
             std::to_string(required_replicas) +
-            " (available=" + std::to_string(nodes_.size()) + ")";
+            " (available=" + std::to_string(candidates.size()) + ")";
         return plan;
     }
-
-    const auto candidates =
-        select_replica_nodes_locked(rec, chunk_index, nodes_.size());
     for (const auto& node : candidates) {
         if (chunk.accepted_replicas.size() + plan.target_replicas.size() >=
             required_replicas)
@@ -202,16 +218,23 @@ std::optional<VerificationPlan> InMemoryMetadataStore::get_verification_plan(
     if (it == contents_.end())
         return std::nullopt;
     const ContentRecord& rec = it->second;
+    const auto now = std::chrono::steady_clock::now();
     VerificationPlan plan{
         rec.file_hash, rec.file_size_bytes, rec.chunk_size_bytes, {}};
     plan.chunks.reserve(rec.chunks.size());
     for (uint64_t i = 0; i < rec.chunk_count; ++i) {
         const ChunkRecord& c = rec.chunks[static_cast<std::size_t>(i)];
         VerificationChunkPlan cp{i, c.expected_size, c.expected_sha256, {}};
+        std::vector<NodeEndpoint> stale;
         for (const auto& node_id : c.accepted_replicas) {
-            if (auto nit = nodes_.find(node_id); nit != nodes_.end())
-                cp.replicas.push_back(nit->second);
+            if (auto nit = nodes_.find(node_id); nit != nodes_.end()) {
+                if (is_node_healthy_locked(nit->second, now))
+                    cp.replicas.push_back(nit->second.endpoint);
+                else
+                    stale.push_back(nit->second.endpoint);
+            }
         }
+        cp.replicas.insert(cp.replicas.end(), stale.begin(), stale.end());
         plan.chunks.push_back(std::move(cp));
     }
     return plan;
@@ -231,6 +254,7 @@ InMemoryMetadataStore::get_file_metadata(const std::string& file_name) const {
         content_it->second.state != ContentState::Committed)
         return std::nullopt;
 
+    const auto now = std::chrono::steady_clock::now();
     const ContentRecord& rec = content_it->second;
     MetadataResponse resp{*norm_opt,
                           rec.file_hash,
@@ -242,10 +266,16 @@ InMemoryMetadataStore::get_file_metadata(const std::string& file_name) const {
         const ChunkRecord& c = rec.chunks[static_cast<std::size_t>(i)];
         dfg::protocol::ChunkLocationInfo loc{
             i, c.expected_size, c.expected_sha256, {}};
+        std::vector<NodeEndpoint> stale;
         for (const auto& node_id : c.accepted_replicas) {
-            if (auto nit = nodes_.find(node_id); nit != nodes_.end())
-                loc.replicas.push_back(nit->second);
+            if (auto nit = nodes_.find(node_id); nit != nodes_.end()) {
+                if (is_node_healthy_locked(nit->second, now))
+                    loc.replicas.push_back(nit->second.endpoint);
+                else
+                    stale.push_back(nit->second.endpoint);
+            }
         }
+        loc.replicas.insert(loc.replicas.end(), stale.begin(), stale.end());
         resp.chunks.push_back(std::move(loc));
     }
     return resp;

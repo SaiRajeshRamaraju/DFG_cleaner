@@ -70,11 +70,31 @@ void InMemoryMetadataStore::register_chunk_server(const NodeEndpoint& node) {
         return;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        nodes_[node.node_id] = node;
+        nodes_[node.node_id] =
+            NodeEntry{node, std::chrono::steady_clock::now()};
     }
     // TODO(redis): Broadcast node membership update via Redis
     // registry/heartbeat keys.
     sync_->on_node_registered(node);
+}
+
+bool InMemoryMetadataStore::record_node_heartbeat(
+    const std::string& node_id, std::chrono::steady_clock::time_point now) {
+    if (node_id.empty())
+        return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = nodes_.find(node_id);
+    if (it == nodes_.end())
+        return false;
+    it->second.last_seen = now;
+    return true;
+}
+
+void InMemoryMetadataStore::set_node_heartbeat_timeout(
+    std::chrono::milliseconds timeout) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    node_heartbeat_timeout_ =
+        (timeout.count() > 0) ? timeout : std::chrono::milliseconds{0};
 }
 
 RegisterUploadResult

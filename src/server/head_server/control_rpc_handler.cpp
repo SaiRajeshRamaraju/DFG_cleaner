@@ -55,6 +55,20 @@ ControlRpcHandler::handle(MsgType type, const std::vector<uint8_t>& payload) {
     }
 
     switch (type) {
+    case MsgType::HEARTBEAT: {
+        HeartbeatRequest req;
+        if (!decode(payload.data(), payload.size(), req) ||
+            req.node_id.empty()) {
+            return make_error(MsgType::ERROR_RESP, ErrorCode::InvalidFrame,
+                              "invalid HEARTBEAT payload");
+        }
+        const bool registered = metadata_.record_node_heartbeat(
+            req.node_id, std::chrono::steady_clock::now());
+        return {MsgType::HEARTBEAT_ACK,
+                encode(HeartbeatResponse{registered,
+                                         config_.heartbeat_interval_ms})};
+    }
+
     case MsgType::REGISTER_NODE: {
         RegisterNodeRequest req;
         if (!decode(payload.data(), payload.size(), req) ||

@@ -8,5 +8,9 @@
   "worker_threads": 8,
   "max_pending_connections": 128,
   "max_chunk_size": 67108864,
-  "io_timeout_ms": 30000
+  "io_timeout_ms": 30000,
+  "heartbeat_enabled": true,
+  "heartbeat_interval_ms": 3000,
+  "heartbeat_timeout_ms": 2000,
+  "heartbeat_max_backoff_ms": 15000
 }

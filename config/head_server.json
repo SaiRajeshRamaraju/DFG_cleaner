@@ -16,6 +16,8 @@
   "max_verify_queue": 64,
   "io_timeout_ms": 30000,
   "verification_lease_sec": 300,
+  "heartbeat_interval_ms": 3000,
+  "node_heartbeat_timeout_ms": 10000,
   "chunk_servers": [],
   "redis": {
     "enabled": false,

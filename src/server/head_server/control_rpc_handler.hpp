@@ -21,6 +21,7 @@ struct ControlRpcConfig {
     uint32_t max_parallel_connections = 4;
     uint64_t max_chunk_size = dfg::protocol::MAX_CHUNK_PAYLOAD_LEN;
     std::chrono::seconds verification_lease{300};
+    uint32_t heartbeat_interval_ms = 3000;
 };
 
 struct ControlRpcResult {

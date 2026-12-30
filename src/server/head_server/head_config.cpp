@@ -140,6 +140,18 @@ HeadAppConfig parse_head_config(const dfg::config::JsonValue& root) {
         throw std::invalid_argument("verification_lease_sec must be positive");
     }
     cfg.verification_lease = std::chrono::seconds(lease_sec);
+    cfg.heartbeat_interval_ms =
+        dfg::config::cfg_u32(root, "heartbeat_interval_ms", 3000);
+    if (cfg.heartbeat_interval_ms == 0) {
+        throw std::invalid_argument("heartbeat_interval_ms must be positive");
+    }
+    const uint32_t hb_timeout_ms =
+        dfg::config::cfg_u32(root, "node_heartbeat_timeout_ms", 10000);
+    if (hb_timeout_ms != 0 && hb_timeout_ms < cfg.heartbeat_interval_ms) {
+        throw std::invalid_argument(
+            "node_heartbeat_timeout_ms must be 0 or >= heartbeat_interval_ms");
+    }
+    cfg.node_heartbeat_timeout = std::chrono::milliseconds(hb_timeout_ms);
 
     return app_cfg;
 }

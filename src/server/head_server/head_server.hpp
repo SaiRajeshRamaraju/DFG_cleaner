@@ -41,6 +41,9 @@ struct HeadServerConfig {
     std::size_t max_verify_queue = 64;
     int io_timeout_ms = 30000;
     std::chrono::seconds verification_lease{300};
+    uint32_t heartbeat_interval_ms = 3000;
+    // 0 disables node heartbeat expiry (useful for static-node setups/tests).
+    std::chrono::milliseconds node_heartbeat_timeout{10000};
 };
 
 // Control-plane head server coordinating the epoll loop and bounded worker

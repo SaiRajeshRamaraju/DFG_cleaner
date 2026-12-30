@@ -56,13 +56,39 @@ void ChunkServer::start() {
         workers_.emplace_back(&ChunkServer::worker_loop, this);
     accept_thread_ = std::thread(&ChunkServer::accept_loop, this);
 
-    if (!config_.head_endpoint.empty() && !register_with_head()) {
-        std::cerr << "[ChunkServer] warning: initial registration with head "
-                  << config_.head_endpoint << " failed\n";
+    if (config_.heartbeat_enabled && !config_.head_endpoint.empty()) {
+        dfg::net::HeartbeatConfig hb_cfg;
+        hb_cfg.target_endpoint = config_.head_endpoint;
+        hb_cfg.node_id = config_.node_id;
+        hb_cfg.interval_ms = config_.heartbeat_interval_ms;
+        hb_cfg.io_timeout_ms = config_.heartbeat_timeout_ms;
+        hb_cfg.max_backoff_ms = config_.heartbeat_max_backoff_ms;
+
+        heartbeat_ = std::make_unique<dfg::net::HeartbeatClient>(
+            std::move(hb_cfg),
+            [this](const std::string& host, uint16_t port, int timeout_ms) {
+                return register_with_head(host, port, timeout_ms);
+            },
+            [](dfg::net::HeartbeatState state, const std::string& detail) {
+                if (state != dfg::net::HeartbeatState::Stopped) {
+                    std::cerr << "[ChunkServer] heartbeat="
+                              << dfg::net::heartbeat_state_str(state) << ": "
+                              << detail << "\n";
+                }
+            });
+        try {
+            heartbeat_->start();
+        } catch (...) {
+            stop();
+            wait();
+            throw;
+        }
     }
 }
 
 void ChunkServer::stop() noexcept {
+    if (heartbeat_)
+        heartbeat_->stop();
     if (!running_.exchange(false))
         return;
     if (wakeup_fd_ >= 0) {
@@ -74,6 +100,10 @@ void ChunkServer::stop() noexcept {
 }
 
 void ChunkServer::wait() {
+    if (heartbeat_) {
+        heartbeat_->wait();
+        heartbeat_.reset();
+    }
     if (accept_thread_.joinable())
         accept_thread_.join();
     listener_.stop();
@@ -87,24 +117,22 @@ void ChunkServer::wait() {
     }
 }
 
-bool ChunkServer::register_with_head() {
-    const auto parsed = dfg::net::parse_host_port(config_.head_endpoint);
-    if (!parsed)
-        return false;
+bool ChunkServer::register_with_head(const std::string& host, uint16_t port,
+                                     int timeout_ms) const {
     try {
-        dfg::net::TcpStream stream = dfg::net::TcpConnector::connect(
-            parsed->first, parsed->second, 5000);
+        dfg::net::TcpStream stream =
+            dfg::net::TcpConnector::connect(host, port, timeout_ms);
         if (!send_frame(stream, MsgType::REGISTER_NODE,
                         encode(RegisterNodeRequest{config_.node_id,
                                                    config_.advertise_host,
                                                    bound_port_}),
-                        5000)) {
+                        timeout_ms)) {
             return false;
         }
         MessageHeader resp_hdr{};
         std::vector<uint8_t> resp_payload;
         if (!recv_frame(stream, resp_hdr, resp_payload, MAX_CONTROL_PAYLOAD_LEN,
-                        5000) ||
+                        timeout_ms) ||
             static_cast<MsgType>(resp_hdr.msg_type) !=
                 MsgType::REGISTER_NODE_ACK) {
             return false;

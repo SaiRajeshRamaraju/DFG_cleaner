@@ -42,7 +42,8 @@ ControlRpcConfig make_rpc_config(const HeadServerConfig& cfg) {
                             cfg.manifest_batch_size,
                             cfg.max_parallel_connections,
                             cfg.max_chunk_size,
-                            cfg.verification_lease};
+                            cfg.verification_lease,
+                            cfg.heartbeat_interval_ms};
 }
 
 } // namespace
@@ -53,6 +54,7 @@ HeadServer::HeadServer(HeadServerConfig config,
       rpc_handler_(
           make_rpc_config(config_), metadata_,
           [this](const Sha512Digest& fh) { return enqueue_verification(fh); }) {
+    metadata_.set_node_heartbeat_timeout(config_.node_heartbeat_timeout);
 }
 
 HeadServer::~HeadServer() {
