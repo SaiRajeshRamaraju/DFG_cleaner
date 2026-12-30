@@ -114,6 +114,10 @@ std::string msg_type_str(MsgType t) {
         return "GET_SERVER_CONFIG";
     case MsgType::SERVER_CONFIG_RESP:
         return "SERVER_CONFIG_RESP";
+    case MsgType::HEARTBEAT:
+        return "HEARTBEAT";
+    case MsgType::HEARTBEAT_ACK:
+        return "HEARTBEAT_ACK";
     case MsgType::REGISTER_UPLOAD:
         return "REGISTER_UPLOAD";
     case MsgType::REGISTER_UPLOAD_ACK:
@@ -336,6 +340,34 @@ bool decode(const uint8_t* data, std::size_t len, ServerConfigResponse& out) {
            r.read_u32(out.max_manifest_batch_size) &&
            r.read_u32(out.max_parallel_connections) &&
            r.read_u64(out.max_chunk_size_bytes) && r.at_end();
+}
+
+std::vector<uint8_t> encode(const HeartbeatRequest& p) {
+    ByteWriter w;
+    w.write_string(p.node_id);
+    return w.take();
+}
+
+bool decode(const uint8_t* data, std::size_t len, HeartbeatRequest& out) {
+    ByteReader r(data, len);
+    return r.read_string(out.node_id, 256) && r.at_end();
+}
+
+std::vector<uint8_t> encode(const HeartbeatResponse& p) {
+    ByteWriter w;
+    w.write_u8(p.registered ? 1 : 0);
+    w.write_u32(p.next_interval_ms);
+    return w.take();
+}
+
+bool decode(const uint8_t* data, std::size_t len, HeartbeatResponse& out) {
+    ByteReader r(data, len);
+    uint8_t reg = 0;
+    if (!r.read_u8(reg) || !r.read_u32(out.next_interval_ms) || !r.at_end()) {
+        return false;
+    }
+    out.registered = (reg != 0);
+    return true;
 }
 
 std::vector<uint8_t> encode(const RegisterNodeRequest& p) {

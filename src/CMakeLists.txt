@@ -46,6 +46,7 @@ add_library(dfg_net STATIC
     network/rpc_codec.cpp
     network/rpc_codec_data.cpp
     network/rpc_frame.cpp
+    network/heartbeat_client.cpp
 )
 target_include_directories(dfg_net PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dfg_net PUBLIC dfg_crypto)

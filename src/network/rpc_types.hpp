@@ -42,6 +42,8 @@ enum class MsgType : uint8_t {
     PONG = 0x01,
     GET_SERVER_CONFIG = 0x02,
     SERVER_CONFIG_RESP = 0x03,
+    HEARTBEAT = 0x04,
+    HEARTBEAT_ACK = 0x05,
 
     REGISTER_UPLOAD = 0x10,
     REGISTER_UPLOAD_ACK = 0x11,
@@ -138,6 +140,15 @@ struct ServerConfigResponse {
     uint32_t max_manifest_batch_size = DEFAULT_MANIFEST_BATCH_SIZE;
     uint32_t max_parallel_connections = 4;
     uint64_t max_chunk_size_bytes = MAX_CHUNK_PAYLOAD_LEN;
+};
+
+struct HeartbeatRequest {
+    std::string node_id;
+};
+
+struct HeartbeatResponse {
+    bool registered = false;
+    uint32_t next_interval_ms = 0;
 };
 
 struct NodeEndpoint {
